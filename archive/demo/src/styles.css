@@ -196,10 +196,7 @@ textarea {
 }
 
 .brand-symbol {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--green);
+  flex: none;
 }
 
 .mini-brand {
@@ -1953,13 +1950,7 @@ textarea {
 }
 
 .assistant-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  color: var(--green);
+  flex: none;
 }
 
 .message p {
@@ -2374,9 +2365,6 @@ textarea {
 .home-header .brand {
   font-size: 19px;
   gap: 6px;
-}
-.home-header .brand-symbol svg {
-  width: 21px;
 }
 .home-header .icon-button {
   width: 34px;

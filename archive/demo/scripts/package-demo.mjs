@@ -24,6 +24,8 @@ styles = styles.replaceAll(
   `data:font/woff2;base64,${font.toString('base64')}`,
 );
 const icon = await readFile(resolve(root, 'public/favicon.svg'));
+const iconUrl = `data:image/svg+xml;base64,${icon.toString('base64')}`;
+script = script.replaceAll('/favicon.svg', iconUrl);
 const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -31,7 +33,7 @@ const html = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
   <meta name="description" content="CookPilot 烹饪助手 · 完整交互演示">
-  <link rel="icon" href="data:image/svg+xml;base64,${icon.toString('base64')}">
+  <link rel="icon" href="${iconUrl}">
   <title>CookPilot</title>
   <style>${styles}</style>
 </head>

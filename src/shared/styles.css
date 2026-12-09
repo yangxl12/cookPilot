@@ -353,8 +353,9 @@ svg {
   font-weight: 650;
   white-space: nowrap;
 }
-.brand svg {
-  width: 26px;
+.brand img {
+  flex: none;
+  height: auto;
 }
 .model-pill {
   display: flex;
@@ -1155,9 +1156,6 @@ svg {
 .drawer-head .brand {
   font-size: 18px;
   gap: 6px;
-}
-.drawer-head .brand svg {
-  width: 23px;
 }
 .drawer-head .icon-button {
   color: var(--muted);
@@ -1963,7 +1961,7 @@ svg {
     font-size: 17px;
     gap: 4px;
   }
-  .brand svg {
+  .home-header .brand img {
     width: 22px;
   }
   .home-controls {

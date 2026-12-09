@@ -7,7 +7,6 @@ import {
   BookOpen,
   Check,
   CheckCheck,
-  ChefHat,
   ChevronDown,
   ChevronRight,
   Clock3,
@@ -54,6 +53,11 @@ import {
 } from './data';
 
 type Message = { id: string; role: 'assistant' | 'user'; text: string };
+
+function BrandMark({ size, className }: { size: number; className?: string }) {
+  return <img className={className} src="/favicon.svg" width={size} height={size} alt="" />;
+}
+
 function routeView(hash: string, hasGuide: boolean): View {
   if (['#recipes', '#library/recipes'].includes(hash)) return 'recipes';
   if (['#ai-recipes', '#library'].includes(hash)) return 'ai-recipes';
@@ -969,9 +973,7 @@ function App() {
                 navigate('home');
               }}
             >
-              <span className="brand-symbol">
-                <ChefHat size={25} strokeWidth={1.7} />
-              </span>
+              <BrandMark size={21} className="brand-symbol" />
               CookPilot
             </a>
           </div>
@@ -1006,7 +1008,7 @@ function App() {
                     <div className="discovery-turn" key={turn.id} ref={index === discoveryTurns.length - 1 ? discoveryLatest : undefined}>
                       <div className="message user"><p>{turn.prompt}</p></div>
                       <div className="discovery-answer">
-                        <span className="discovery-author"><ChefHat size={18} /> CookPilot</span>
+                        <span className="discovery-author"><BrandMark size={18} /> CookPilot</span>
                         {!turn.result ? (
                           <p className="discovery-status" role="status"><LoaderCircle size={15} className="spin" />正在分析…</p>
                         ) : (
@@ -1970,18 +1972,14 @@ function App() {
             {messages.map((m) => (
               <div className={`message ${m.role}`} key={m.id}>
                 {m.role === 'assistant' && (
-                  <span className="assistant-avatar">
-                    <ChefHat size={18} />
-                  </span>
+                  <BrandMark size={22} className="assistant-avatar" />
                 )}
                 <p>{m.text}</p>
               </div>
             ))}
             {answering && (
               <div className="message assistant">
-                <span className="assistant-avatar">
-                  <ChefHat size={18} />
-                </span>
+                <BrandMark size={22} className="assistant-avatar" />
                 <p className="thinking">
                   <i />
                   <i />

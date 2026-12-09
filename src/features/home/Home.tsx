@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   BookOpen,
-  ChefHat,
   ChevronDown,
   Clock3,
   LoaderCircle,
@@ -29,6 +28,7 @@ import { TaskTimeoutError } from '../../services/ai/budget';
 import { MessageHistory } from '../../shared/MessageHistory';
 import { HomeComposer } from './HomeComposer';
 import { ActionButton } from '../../shared/ActionButton';
+import { BrandMark } from '../../shared/BrandMark';
 
 export function Home() {
   const app = useApp();
@@ -250,7 +250,7 @@ export function Home() {
             <Menu size={21} />
           </button>
           <a className="brand" href="#home">
-            <ChefHat size={24} strokeWidth={1.7} />
+            <BrandMark size={26} />
             <span>CookPilot</span>
           </a>
         </div>
@@ -308,7 +308,7 @@ export function Home() {
                 <div className={`message ${message.role}`} key={message.id}>
                   {message.role === 'assistant' && (
                     <span className="discovery-author">
-                      <ChefHat size={18} /> CookPilot
+                      <BrandMark size={18} /> CookPilot
                     </span>
                   )}
                   <p className="message-text">

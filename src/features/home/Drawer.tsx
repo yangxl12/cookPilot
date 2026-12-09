@@ -2,6 +2,7 @@ import { useEffect, type Ref } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { BookOpen, ChefHat, ChevronRight, Search, Settings2, X } from 'lucide-react';
 import { useApp } from '../../app/context';
+import { BrandMark } from '../../shared/BrandMark';
 import { setSetting } from '../../storage/db';
 import { prepareSearchIndex, readConversationHistory } from '../../storage/searchIndex';
 
@@ -63,7 +64,7 @@ function DrawerBody({ open, onClose }: { open: boolean; onClose: () => void }) {
     <>
       <header className="drawer-head">
         <span className="brand">
-          <ChefHat size={24} strokeWidth={1.7} />
+          <BrandMark size={24} />
           <span>CookPilot</span>
         </span>
         <button className="icon-button" aria-label="收起菜单" onClick={onClose}>
