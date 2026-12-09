@@ -4,6 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const revision = (() => {
@@ -17,6 +18,16 @@ const revision = (() => {
 const builtAt = new Date().toISOString();
 const appBuild = { version, revision, builtAt, id: `${revision}.${builtAt}` };
 
+function installIcon(size: number, purpose: 'any' | 'any maskable') {
+  const source = readFileSync(new URL(`./public/icon-${size}.png`, import.meta.url));
+  const hash = createHash('sha256').update(source).digest('hex').slice(0, 12);
+  const src = `icon-${size}-${hash}.png`;
+  return { source, entry: { src, sizes: `${size}x${size}`, type: 'image/png', purpose } };
+}
+
+const touchIcon = installIcon(192, 'any');
+const installIcons = [touchIcon, installIcon(512, 'any maskable')];
+
 export default defineConfig({
   // Pages supplies /<repo>/; local development and root deployments default to /.
   base: process.env.VITE_BASE_PATH || '/',
@@ -25,6 +36,19 @@ export default defineConfig({
   worker: { format: 'es' },
   plugins: [
     react(),
+    {
+      name: 'version-install-icons',
+      apply: 'build',
+      // Installed web apps detect icon updates when the manifest icon URL changes.
+      generateBundle() {
+        for (const { entry, source } of installIcons) {
+          this.emitFile({ type: 'asset', fileName: entry.src, source });
+        }
+      },
+      transformIndexHtml(html) {
+        return html.replace('/icon-192.png"', `/${touchIcon.entry.src}"`);
+      },
+    },
     {
       name: 'app-version',
       generateBundle() {
@@ -70,7 +94,7 @@ export default defineConfig({
       registerType: 'prompt',
       // App owns registration after initialization; avoid a second injected registration.
       injectRegister: false,
-      includeAssets: ['fonts/*', 'favicon.svg', 'icon-192.png', 'icon-512.png'],
+      includeAssets: ['fonts/*', 'favicon.svg'],
       manifest: {
         name: 'CookPilot 烹饪助手',
         short_name: 'CookPilot',
@@ -78,14 +102,12 @@ export default defineConfig({
         display: 'standalone',
         background_color: '#f7efe6',
         theme_color: '#fbf5ee',
-        icons: [
-          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
-        ],
+        icons: installIcons.map(({ entry }) => entry),
       },
       workbox: {
         // assets/*.json carries the offline recipe catalog; version.json must stay uncached.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}', 'assets/*.json'],
+        globIgnores: ['icon-192.png', 'icon-512.png'],
         navigateFallback: 'index.html',
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
