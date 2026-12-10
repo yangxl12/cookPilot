@@ -4,6 +4,9 @@ export type AiMetric = {
   outcome: 'success' | 'failed' | 'cancelled';
   inputChars?: number;
   attempt?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
 };
 
 // Bounded, local diagnostics; no prompts, responses, URLs or credentials.

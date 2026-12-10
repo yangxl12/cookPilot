@@ -5,7 +5,7 @@ import type { ChatMessage } from './client';
 export const INPUT_CHAR_BUDGET = 48000;
 export const REQUIREMENT_CHAR_BUDGET = 6000;
 const critical =
-  /\d|[零一二两三四五六七八九十百半]+\s*(克|斤|勺|个|毫升)|过敏|忌|不吃|不要|不能|不放|不加|少盐|少油|清淡|素食|纯素|只吃|避免|禁|只用|锅|烤箱|电饭煲|微波|改成|换成|必须/;
+  /\d|[零一二两三四五六七八九十百半]+\s*(克|斤|两|(?:大|小)?勺|茶匙|汤匙|个|枚|瓣|毫升|升)|过敏|忌|不吃|不要|不能|不放|不加|少盐|少油|清淡|素食|纯素|只吃|避免|禁|只(?:能)?用|只有|仅用|锅|烤箱|电饭煲|微波|改成|换成|必须|做法|火候|份|人吃|多大|凉拌|清蒸|炖|腌/;
 
 export function summarizeRequirements(previous: string, text: string): string {
   const clauses = text
@@ -38,6 +38,8 @@ export function recentContext(history: ChatMessage[], budget = 8000): ChatMessag
 }
 
 export function checkInputBudget(messages: ChatMessage[]) {
-  if (JSON.stringify(messages).length > INPUT_CHAR_BUDGET)
+  const chars = JSON.stringify(messages).length;
+  if (chars > INPUT_CHAR_BUDGET)
     throw new Error('本次内容超出输入预算，请简化要求后重试；明确用量与限制未被截断');
+  return chars;
 }

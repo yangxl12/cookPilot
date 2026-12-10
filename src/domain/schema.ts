@@ -140,7 +140,9 @@ export const answerSchema = z.object({
     .default([]),
   proposal: proposalSchema.nullable().default(null),
 });
-export type Answer = z.infer<typeof answerSchema>;
+export type Answer = z.infer<typeof answerSchema> & {
+  sources?: { title: string; url: string }[];
+};
 
 export type Recipe = {
   id: string;
@@ -231,6 +233,7 @@ export type CookingMessage = {
   baseVersionId?: string;
   baseRevision?: number;
   proposalStatus?: 'pending' | 'applied' | 'cancelled';
+  proposalAvoidances?: string;
 };
 export type ModelConfig = { id: string; name: string; url: string; model: string };
 export type Credential = { modelId: string; key: string };

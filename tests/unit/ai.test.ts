@@ -507,3 +507,29 @@ it('生成请求的认证错误直接返回，不进入内容修复', async () =
   ).rejects.toThrow('API Key 无效');
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('DeepSeek 空白 JSON 重试一次，仍只返回经过校验的菜谱', async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(result('   '))
+    .mockResolvedValueOnce(result(JSON.stringify(contentExample)));
+  vi.stubGlobal('fetch', fetcher);
+  await expect(
+    generate(model, candidate, '', defaultPreferences(), new AbortController().signal),
+  ).resolves.toEqual(contentExample);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('截断后完整重试并扩大输出预算，认证等错误不走这条路径', async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(result('{"partial":', 'length'))
+    .mockResolvedValueOnce(result(JSON.stringify(contentExample)));
+  vi.stubGlobal('fetch', fetcher);
+  await generate(model, candidate, '', defaultPreferences(), new AbortController().signal);
+  const repaired = JSON.parse(fetcher.mock.calls[1][1].body);
+  expect(repaired.max_tokens).toBeGreaterThan(JSON.parse(fetcher.mock.calls[0][1].body).max_tokens);
+  expect(repaired.messages.filter(({ role }: { role: string }) => role === 'assistant')).toEqual(
+    [],
+  );
+});

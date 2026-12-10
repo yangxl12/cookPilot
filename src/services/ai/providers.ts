@@ -9,20 +9,21 @@ export const DEEPSEEK_MODELS = [
 
 export function isDeepSeek(url: string): boolean {
   try {
-    return new URL(url).hostname === 'api.deepseek.com';
+    const service = new URL(url);
+    return (
+      service.origin === DEEPSEEK_URL &&
+      !service.username &&
+      !service.password &&
+      !service.search &&
+      !service.hash
+    );
   } catch {
     return false;
   }
 }
 
 // The tools API lives at a fixed path: https://api-docs.deepseek.com/zh-cn/guides/search/
-export function searchEndpoint(url: string): string {
-  const root = url
-    .replace(/\/+$/, '')
-    .replace(/\/chat\/completions$/, '')
-    .replace(/\/v1$/, '');
-  return `${root}/v1/tools/search`;
-}
+export const DEEPSEEK_SEARCH_URL = `${DEEPSEEK_URL}/v1/tools/search`;
 
 export function isRetiredDeepSeek(config: ModelConfig): boolean {
   return (

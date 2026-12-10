@@ -78,13 +78,12 @@ test('正式构建无私密配置入口；离线恢复指南、心得、计时�
   await page.getByRole('button', { name: '添加并开始' }).click();
   await page.getByRole('button', { name: '暂停离线计时' }).click();
   await page.getByRole('button', { name: '关闭弹窗' }).click();
-  await page.getByRole('button', { name: '跳转第 1 步', exact: true }).click();
+  const firstStep = page.getByRole('button', { name: '跳转第 1 步', exact: true });
+  await firstStep.click();
+  await expect(firstStep).toHaveAttribute('aria-current', 'step');
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByRole('button', { name: '跳转第 1 步', exact: true })).toHaveAttribute(
-    'aria-current',
-    'step',
-  );
+  await expect(firstStep).toHaveAttribute('aria-current', 'step');
   await page.getByRole('button', { name: '心得', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '心得内容' })).toHaveValue('离线也保留');
   await page.getByRole('button', { name: '取消', exact: true }).click();

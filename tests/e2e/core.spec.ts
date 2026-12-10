@@ -232,6 +232,29 @@ test('已有别名复用，不再次完整生成', async ({ page }) => {
   await expect(page.getByRole('heading', { name: '准备好，再开火' })).toBeVisible();
   expect(generations).toBe(1);
 });
+test('同一道菜改了明确份量时生成新版本，旧记录仍能打开', async ({ page }) => {
+  await generate(page);
+  const original = page.url();
+  await page.getByRole('button', { name: '返回', exact: true }).click();
+  await expect(page.getByRole('button', { name: '使用已有菜谱' })).toBeVisible();
+  await page.route('https://api.deepseek.com/**', async (route) => {
+    const system = route.request().postDataJSON().messages?.[0]?.content ?? '';
+    if (!system.includes('完整指南按此')) return route.fallback();
+    const updated = structuredClone(contentExample);
+    updated.ingredients[0].quantity = 300;
+    return route.fulfill({
+      json: { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(updated) } }] },
+    });
+  });
+  await page.getByRole('textbox', { name: '描述做菜需求' }).fill('番茄改成300g，其他照旧');
+  await page.getByRole('button', { name: '发送消息' }).click();
+  await expect(page.getByRole('button', { name: '生成菜谱' })).toHaveCount(2);
+  await page.getByRole('button', { name: '生成菜谱' }).last().click();
+  await expect(page.getByRole('heading', { name: '准备好，再开火' })).toBeVisible();
+  await expect(page.getByText('300g', { exact: true })).toBeVisible();
+  await page.goto(original);
+  await expect(page.getByText('400g', { exact: true })).toBeVisible();
+});
 test('计时暂停与刷新恢复，心得取消保留原文', async ({ page }) => {
   await generate(page);
   await page.getByRole('button', { name: '跳转第 1 步', exact: true }).click();
@@ -302,7 +325,7 @@ test('问答分离；备菜阶段；确认进度不依赖翻卡', async ({ page 
   await page.getByRole('button', { name: '确认这些进度' }).click();
   await expect(page.getByText('实际进度已确认', { exact: false })).toBeVisible();
 });
-test('制作问答默认联网，关掉开关后不再检索', async ({ page }) => {
+test('制作问答只按需联网，显示有效来源并保留开关', async ({ page }) => {
   let searches = 0;
   let prompts: string[] = [];
   await page.route('https://api.deepseek.com/**', async (route) => {
@@ -331,7 +354,12 @@ test('制作问答默认联网，关掉开关后不再检索', async ({ page }) 
           {
             finish_reason: 'stop',
             message: {
-              content: JSON.stringify({ text: '换金标也行。', confirmations: [], proposal: null }),
+              content: JSON.stringify({
+                text: '换金标也行。',
+                confirmations: [],
+                proposal: null,
+                referenceIds: [1, 9, 1],
+              }),
             },
           },
         ],
@@ -341,16 +369,26 @@ test('制作问答默认联网，关掉开关后不再检索', async ({ page }) 
   await generate(page);
   searches = 0; // 生成阶段的检索单独计，这里只关心问答
   await page.getByRole('button', { name: '问问 AI', exact: true }).click();
-  await page.getByRole('textbox', { name: '烹饪问题' }).fill('金标生抽咸不咸');
+  await page.getByRole('textbox', { name: '烹饪问题' }).fill('锅里的鸡蛋接下来怎么炒？');
   await page.getByRole('button', { name: '发送烹饪问题' }).click();
   await expect(page.getByText('换金标也行。')).toBeVisible();
+  expect(searches).toBe(0);
+  expect(prompts[0]).not.toContain('网络参考');
+  prompts = [];
+  await page.getByRole('textbox', { name: '烹饪问题' }).fill('金标生抽咸不咸');
+  await page.getByRole('button', { name: '发送烹饪问题' }).click();
+  await expect(page.getByText('换金标也行。')).toHaveCount(2);
+  await expect(page.getByRole('link', { name: '生抽对比' })).toHaveAttribute(
+    'href',
+    'https://a.example/1',
+  );
   expect(searches).toBe(1);
   expect(prompts[0]).toContain('金标生抽氨基酸态氮更高');
   prompts = [];
   await page.getByRole('button', { name: '关闭联网查找' }).click();
-  await page.getByRole('textbox', { name: '烹饪问题' }).fill('还可以再放盐吗');
+  await page.getByRole('textbox', { name: '烹饪问题' }).fill('再查一次金标生抽的营养标签');
   await page.getByRole('button', { name: '发送烹饪问题' }).click();
-  await expect(page.getByText('换金标也行。')).toHaveCount(2);
+  await expect(page.getByText('换金标也行。')).toHaveCount(3);
   expect(searches).toBe(1);
   expect(prompts[0]).not.toContain('网络参考');
 });

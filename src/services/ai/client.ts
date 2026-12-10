@@ -18,6 +18,20 @@ export class ModelError extends Error {
     this.name = 'ModelError';
   }
 }
+export class ModelOutputError extends ModelError {
+  constructor(
+    public kind: 'empty' | 'length' | 'json',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ModelOutputError';
+  }
+}
+
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 export function endpoint(base: string): string {
   const clean = base.replace(/\/+$/, '');
   return clean.endsWith('/chat/completions') ? clean : `${clean}/chat/completions`;
@@ -27,7 +41,7 @@ export async function chat(
   messages: ChatMessage[],
   options: { signal?: AbortSignal; json?: boolean; maxTokens?: number; timeoutMs?: number } = {},
 ): Promise<string> {
-  checkInputBudget(messages);
+  const inputChars = checkInputBudget(messages);
   options.signal?.throwIfAborted();
   if (isRetiredDeepSeek(snapshot)) throw new ModelError(retiredModelMessage);
   let service: URL;
@@ -48,6 +62,7 @@ export async function chat(
     throw new ModelError('请输入有效的 HTTPS 接口地址（本机服务可使用 HTTP）');
   const started = performance.now();
   let outcome: 'success' | 'failed' | 'cancelled' = 'failed';
+  let usage: Record<string, unknown> | undefined;
   const controller = new AbortController();
   const abort = () => controller.abort(options.signal?.reason);
   options.signal?.addEventListener('abort', abort, { once: true });
@@ -68,6 +83,7 @@ export async function chat(
     if (options.json) body.response_format = { type: 'json_object' };
     // DeepSeek defaults to thinking; disable it to keep interactive requests small.
     if (isDeepSeek(snapshot.url)) body.thinking = { type: 'disabled' };
+    const requestBody = JSON.stringify(body);
     const send = () =>
       fetch(endpoint(snapshot.url), {
         method: 'POST',
@@ -75,7 +91,7 @@ export async function chat(
           'Content-Type': 'application/json',
           ...(snapshot.key ? { Authorization: `Bearer ${snapshot.key}` } : {}),
         },
-        body: JSON.stringify(body),
+        body: requestBody,
         signal: controller.signal,
         cache: 'no-store',
         credentials: 'omit',
@@ -118,16 +134,19 @@ export async function chat(
         response.status,
       );
     }
-    const result = await response.json();
+    const result = await response.json().catch(() => {
+      throw new ModelError('接口响应不是有效的 JSON，请检查接口地址或稍后重试');
+    });
     controller.signal.throwIfAborted();
-    const choice = result.choices?.[0];
+    usage = result?.usage;
+    const choice = result?.choices?.[0];
     if (choice?.finish_reason === 'length')
-      throw new ModelError('模型输出被截断，未保存。请重试或简化要求');
+      throw new ModelOutputError('length', '模型输出被截断，未保存。请重试或简化要求');
     if (choice?.finish_reason && choice.finish_reason !== 'stop')
       throw new ModelError('模型未完整生成回复，请稍后重试');
     const content = choice?.message?.content;
     if (typeof content !== 'string' || !content.trim())
-      throw new ModelError('模型返回空内容，请重试');
+      throw new ModelOutputError('empty', '模型返回空内容，请重试');
     outcome = 'success';
     return content.trim();
   } catch (error) {
@@ -148,7 +167,10 @@ export async function chat(
       stage: 'model',
       durationMs: performance.now() - started,
       outcome,
-      inputChars: JSON.stringify(messages).length,
+      inputChars,
+      promptTokens: tokenCount(usage?.prompt_tokens),
+      completionTokens: tokenCount(usage?.completion_tokens),
+      cachedTokens: tokenCount(usage?.prompt_cache_hit_tokens),
     });
     clearTimeout(handle);
     options.signal?.removeEventListener('abort', abort);
@@ -162,7 +184,7 @@ export function parseJson(text: string): unknown {
   try {
     return JSON.parse(clean);
   } catch {
-    throw new ModelError('模型返回的 JSON 无法解析，未保存');
+    throw new ModelOutputError('json', '模型返回的 JSON 无法解析，未保存');
   }
 }
 export async function testConnection(

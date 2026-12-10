@@ -18,7 +18,7 @@ import {
 import { useApp } from '../../app/context';
 import { db } from '../../storage/db';
 import { commitCookingMessage, saveProposal, startTimer } from '../../storage/repository';
-import { ingredientAmount, renderAction } from '../../domain/rules';
+import { effectivePreferences, ingredientAmount, renderAction } from '../../domain/rules';
 import {
   uid,
   type Content,
@@ -26,8 +26,7 @@ import {
   type RecipeVersion,
   type Usage,
 } from '../../domain/schema';
-import { askCooking } from '../../services/ai/cooking';
-import { search, supportsSearch } from '../../services/ai/search';
+import { cookingSearchQuery, search, supportsSearch } from '../../services/ai/search';
 import { MessageHistory } from '../../shared/MessageHistory';
 import { Sheet } from '../../shared/Sheet';
 import { Carousel } from './Carousel';
@@ -157,8 +156,9 @@ function Questions({
         if (!fresh) throw new Error('制作记录不存在');
         const currentVersion = await db.versions.get(fresh.versionId);
         if (!currentVersion) throw new Error('版本不存在');
+        const userMessageId = uid();
         await db.cookingMessages.add({
-          id: uid(),
+          id: userMessageId,
           sessionId: session.id,
           role: 'user',
           text,
@@ -172,29 +172,52 @@ function Questions({
             .filter(Boolean)
             .join('、'),
         };
-        // 只注入与问题强相关的网页；分数太低（多为泛泛而谈）就让模型用菜谱自身作答。
-        stage(webSearch && searchable ? '正在查找参考…' : '正在询问 AI…');
-        const references =
-          webSearch && searchable
-            ? await search(model, text, { signal, count: 3, minScore: 1.15, maxChars: 400 })
-            : [];
+        const query = webSearch && searchable ? cookingSearchQuery(text) : '';
+        const { askCooking } = await import('../../services/ai/cooking');
+        if (query) stage('正在查找参考…');
+        const [references, history] = await Promise.all([
+          query
+            ? search(model, query, {
+                signal,
+                count: 3,
+                minScore: 1.5,
+                requireScore: true,
+                maxChars: 450,
+              })
+            : [],
+          db.cookingMessages
+            .where('[sessionId+createdAt]')
+            .between([session.id, -Infinity], [session.id, Infinity])
+            .reverse()
+            .limit(11)
+            .toArray(),
+        ]);
         if (!valid()) return;
         stage('正在询问 AI…');
+        const previousMessages = history
+          .reverse()
+          .filter((message) => message.id !== userMessageId);
+        const explicit = effectivePreferences(
+          { ...preferences, avoidances: '' },
+          [
+            ...previousMessages
+              .filter((message) => message.role === 'user')
+              .map((message) => message.text),
+            text,
+          ].join('\n'),
+        );
         const answer = await askCooking(
           model,
           text,
           {
             content: currentVersion.content,
             session: fresh,
-            messages: await db.cookingMessages
-              .where('[sessionId+createdAt]')
-              .between([session.id, -Infinity], [session.id, Infinity])
-              .reverse()
-              .limit(10)
-              .toArray()
-              .then((rows) => rows.reverse()),
+            messages: previousMessages,
             timers: app.data.timers.filter((t) => t.sessionId === session.id),
-            preferences,
+            preferences: {
+              ...explicit,
+              avoidances: [preferences.avoidances, explicit.avoidances].filter(Boolean).join('、'),
+            },
             strict:
               app.data.recipes.find((r) => r.id === session.recipeId)?.source === 'ai' &&
               !currentVersion.id.startsWith('legacy-'),
@@ -212,6 +235,7 @@ function Questions({
           baseVersionId: fresh.versionId,
           baseRevision: fresh.revision,
           proposalStatus: answer.proposal ? 'pending' : undefined,
+          proposalAvoidances: answer.proposal ? explicit.avoidances || undefined : undefined,
           createdAt: Date.now(),
         });
       },
@@ -244,6 +268,18 @@ function Questions({
           renderMessage={(message) => (
             <div className={`message ${message.role}`} key={message.id}>
               <p className="message-text">{message.text}</p>
+              {!!message.answer?.sources?.length && (
+                <div className="muted small">
+                  {message.answer.sources.map((source, index) => (
+                    <span key={source.url}>
+                      {index > 0 && ' · '}
+                      <a href={source.url} target="_blank" rel="noopener noreferrer">
+                        {source.title}
+                      </a>
+                    </span>
+                  ))}
+                </div>
+              )}
               {!!message.answer?.confirmations.length && (
                 <button className="text-button" onClick={() => setProgressEditor(true)}>
                   核对实际进度

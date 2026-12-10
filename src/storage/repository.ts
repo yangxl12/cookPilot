@@ -28,6 +28,8 @@ import {
   validateContent,
   applyPatch,
   restrictionConflict,
+  matchesRecipeRequest,
+  validateRequestedAmounts,
   timerRemaining,
 } from '../domain/rules';
 
@@ -89,6 +91,7 @@ export async function findExisting(
 export async function reuseRecipe(
   name: string,
   preferences: Preferences,
+  requirements = '',
 ): Promise<CookingSession | undefined> {
   return db.transaction(
     'rw',
@@ -96,6 +99,7 @@ export async function reuseRecipe(
     async () => {
       const existing = await findExisting(name);
       if (!existing) return;
+      if (!matchesRecipeRequest(existing.version.content, preferences, requirements)) return;
       const conflict = restrictionConflict(existing.version.content, preferences);
       if (conflict) throw new Error(conflict);
       const session = existing.session ?? newSession(existing.recipe.id, existing.version.id);
@@ -109,8 +113,10 @@ export async function commitGeneration(
   input: Content,
   candidate: Candidate,
   preferences: Preferences,
+  requirements = '',
 ): Promise<CookingSession> {
   const content = validateContent(input, preferences);
+  validateRequestedAmounts(content, requirements);
   if (identity(content.title) !== identity(candidate.name))
     throw new Error('生成的菜名与所选菜品不一致，请重试');
   return db.transaction(
@@ -127,13 +133,15 @@ export async function commitGeneration(
         throw new Error('生成任务已取消或中断，结果未保存');
       const existing = await findExisting(candidate.name);
       let session: CookingSession;
-      if (existing) {
-        const conflict = restrictionConflict(existing.version.content, preferences);
-        if (conflict) throw new Error(conflict);
+      if (
+        existing &&
+        matchesRecipeRequest(existing.version.content, preferences, requirements) &&
+        !restrictionConflict(existing.version.content, preferences)
+      ) {
         session = existing.session ?? newSession(existing.recipe.id, existing.version.id);
         await db.sessions.put(session);
       } else {
-        const recipe: Recipe = {
+        const recipe: Recipe = existing?.recipe ?? {
           id: uid(),
           identity: identity(candidate.name),
           name: content.title,
@@ -144,15 +152,15 @@ export async function commitGeneration(
         const version: RecipeVersion = {
           id: uid(),
           recipeId: recipe.id,
-          number: 1,
-          parentId: null,
+          number: existing ? existing.version.number + 1 : 1,
+          parentId: existing?.version.id ?? null,
           content,
           preferences: structuredClone(preferences),
-          change: '首次生成',
+          change: existing ? '按本次要求重新生成' : '首次生成',
           createdAt: Date.now(),
         };
         session = newSession(recipe.id, version.id);
-        await db.recipes.add(recipe);
+        if (!existing) await db.recipes.add(recipe);
         await addVersion(version);
         await db.sessions.add(session);
       }
@@ -283,7 +291,11 @@ export async function saveProposal(messageId: string): Promise<void> {
       const currentPreferences = await setting('preferences', defaultPreferences());
       const preferences = {
         ...currentPreferences,
-        avoidances: [previous.preferences?.avoidances, currentPreferences.avoidances]
+        avoidances: [
+          previous.preferences?.avoidances,
+          currentPreferences.avoidances,
+          message.proposalAvoidances,
+        ]
           .filter(Boolean)
           .join('、'),
       };

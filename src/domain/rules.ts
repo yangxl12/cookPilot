@@ -1,3 +1,4 @@
+import { requestedAmountConflict } from './requestedAmounts';
 import {
   contentSchema,
   type Content,
@@ -8,54 +9,116 @@ import {
 } from './schema';
 
 export { normalizeName, identity, nameMatches } from './names';
+const allergyPattern = /(?:对)?([\p{Script=Han}a-z、/与和及]+?)(?:会|有|严重)?过敏/iu;
+const listSeparator = /[、,，;；\s/]+|以及|和|与|及/;
+const noAllergy = /不过敏|无过敏|没有过敏|无忌口|没有忌口/;
+const clauseSeparator = /[，。；！\n,;!]+|但是?|不过(?!敏)/;
+const cookwareName =
+  '电压力锅|压力锅|高压锅|空气炸锅|电饭煲|电饭锅|平底锅|微波炉|砂锅|炒锅|汤锅|蒸锅|煎锅|烤箱';
+const recognizedCookware = new RegExp(cookwareName, 'g');
+const cookwareList = new RegExp(
+  `^(?:一个|一口|一台)?\\s*(${cookwareName})((?:\\s*(?:[、/＋+]|和|或|与)\\s*(?:${cookwareName}))*)`,
+);
+
+function avoidanceTerms(text: string): string[] {
+  return text
+    .split(clauseSeparator)
+    .flatMap((clause) => clause.split(listSeparator))
+    .filter((term) => !noAllergy.test(term) && !/(?:不|没)对.*过敏/.test(term))
+    .map((term) => term.match(allergyPattern)?.[1] ?? term)
+    .map((term) =>
+      term
+        .trim()
+        .replace(
+          /^(?:我家人对|我们对|我对|我有|我是|我|对|不吃|不能吃|忌口是|忌口|避免|不要|不放|不加|不含|任何|所有|[:：])+/u,
+          '',
+        )
+        .toLowerCase(),
+    )
+    .filter(Boolean);
+}
+
 export function effectivePreferences(preferences: Preferences, userText: string): Preferences {
-  const explicit: string[] = [];
-  for (const match of userText.matchAll(
-    /(?:不吃|不能吃|不放|不要|避免|忌口是|忌口[:：]?)[ \t]*([\u4e00-\u9fffA-Za-z]+(?:[、/][\u4e00-\u9fffA-Za-z]+)*)/g,
-  ))
-    explicit.push(match[1]);
-  for (const clause of userText.split(/[，。；！\n,;!]/)) {
-    const match = clause.match(/(?:对|有)?([\u4e00-\u9fffA-Za-z、/]+)过敏/);
-    if (match) explicit.push(match[1].replace(/^(?:我对|我是|对|我)/, '').replace(/严重$/, ''));
+  const clauses = userText.split(clauseSeparator);
+  const terms = clauses.flatMap((clause) => {
+    if (clause.includes('过敏')) return avoidanceTerms(clause);
+    const match = clause.match(
+      /(?:不吃|不能吃|不放|不加|不要|避免|忌口是|忌口[:：]?)\s*([\p{Script=Han}a-z、/]+)/iu,
+    );
+    return match ? avoidanceTerms(match[1]) : [];
+  });
+  const explicit = [...new Set(terms)];
+  let cookware = preferences.cookware;
+  for (const clause of clauses) {
+    const restriction = clause.match(/(?:只(?:能)?(?:可)?用|仅(?:限|可)?用|只有)\s*(.*)/);
+    const match = restriction?.[1].match(cookwareList);
+    if (match) cookware = [match[1], ...(match[2].match(recognizedCookware) ?? [])];
   }
   return {
     ...preferences,
+    cookware,
     avoidances: [preferences.avoidances, ...explicit].filter(Boolean).join('、'),
   };
 }
+
+const dairy = [
+  '乳制品',
+  '牛奶',
+  '鲜奶',
+  '奶粉',
+  '乳清',
+  '酪蛋白',
+  '奶油',
+  '黄油',
+  '奶酪',
+  '芝士',
+  '酸奶',
+  '炼乳',
+];
+const eggs = ['鸡蛋', '鸭蛋', '鹌鹑蛋', '蛋液', '蛋清', '蛋黄', '蛋白粉', '美乃滋', '蛋黄酱'];
+const shellfish = ['虾', '蟹', '龙虾', '贝', '蛤', '蚝', '牡蛎', '鲍', '扇贝', '干贝', '鱿鱼'];
+const families: Record<string, readonly string[]> = {
+  花生: ['花生', '落花生'],
+  坚果: ['花生', '核桃', '腰果', '杏仁', '榛子', '开心果', '巴旦木', '碧根果', '夏威夷果', '坚果'],
+  海鲜: ['鱼', ...shellfish],
+  甲壳类: ['虾', '蟹', '龙虾'],
+  贝类: ['贝', '蛤', '蚝', '牡蛎', '鲍'],
+  乳制品: dairy,
+  牛奶: dairy,
+  鸡蛋: eggs,
+  蛋类: eggs,
+  小麦: ['小麦', '面粉', '面条', '面包', '麦麸', '生抽', '酱油'],
+  麸质: ['小麦', '面粉', '面条', '面包', '大麦', '黑麦', '麦麸', '生抽', '酱油'],
+  辣: ['辣', '豆瓣酱', '咖喱'],
+  辣椒: ['辣椒', '辣酱', '辣油', '辣豆瓣酱', '小米辣', '朝天椒', '线椒'],
+  大豆: [
+    '大豆',
+    '黄豆',
+    '豆腐',
+    '豆干',
+    '豆浆',
+    '豆豉',
+    '腐竹',
+    '豆皮',
+    '生抽',
+    '老抽',
+    '酱油',
+    '豆瓣酱',
+    '味噌',
+  ],
+  芝麻: ['芝麻', '香油', '麻油', '麻酱'],
+};
+
 export function restrictionConflict(content: Content, preferences: Preferences): string {
-  const avoid = preferences.avoidances
-    .replace(/不过敏|无过敏|没有过敏|无忌口|没有忌口/g, '')
-    .trim();
-  if (!avoid) return '';
-  const families: Record<string, string[]> = {
-    花生: ['花生', '花生油', '花生酱'],
-    坚果: ['花生', '核桃', '腰果', '杏仁', '榛子', '坚果'],
-    海鲜: ['虾', '蟹', '鱼', '贝', '蚝', '鱿鱼', '鱼露'],
-    乳制品: ['牛奶', '奶油', '黄油', '奶酪', '酸奶'],
-    鸡蛋: ['鸡蛋', '蛋液', '蛋白', '蛋黄'],
-    蛋类: ['鸡蛋', '鸭蛋', '蛋液', '蛋黄'],
-    麸质: ['面粉', '面条', '生抽', '酱油', '面包', '小麦'],
-    辣: ['辣椒', '辣酱', '豆瓣酱', '咖喱'],
-    牛奶: ['牛奶', '奶油', '黄油', '奶酪'],
-    大豆: ['豆腐', '豆浆', '生抽', '酱油', '豆瓣酱', '味噌'],
-  };
-  const tokens = avoid
-    .split(/[、,，;；\s/]+/)
-    .map((s) =>
-      s
-        .replace(/^(?:我对|对|不吃|不能吃|忌口|避免|不要|不放|任何|所有)+/, '')
-        .replace(/(?:严重)?过敏$/, ''),
-    )
-    .filter(Boolean);
-  const hits = new Set<string>();
-  for (const ingredient of content.ingredients) {
-    for (const token of tokens) {
-      const words = families[token] ?? [token];
-      if (words.some((word) => ingredient.name.includes(word))) hits.add(ingredient.name);
-    }
-  }
-  return hits.size ? `与当前忌口冲突：${[...hits].join('、')}。请选其他菜，或核对通用设置。` : '';
+  const terms = avoidanceTerms(preferences.avoidances);
+  if (!terms.length) return '';
+  const words = terms.flatMap((term) => (Object.hasOwn(families, term) ? families[term] : [term]));
+  const hits = content.ingredients
+    .filter(({ name }) => words.some((word) => name.toLowerCase().includes(word)))
+    .map(({ name }) => name);
+  return hits.length
+    ? `与当前忌口冲突：${[...new Set(hits)].join('、')}。请选其他菜，或核对通用设置。`
+    : '';
 }
 export function validateContent(input: unknown, preferences?: Preferences, strict = true): Content {
   const content = contentSchema.parse(input);
@@ -77,7 +140,12 @@ export function validateContent(input: unknown, preferences?: Preferences, stric
     for (const match of action.action.matchAll(/\{\{([^}]+)\}\}/g))
       if (!action.uses.some((u) => u.ingredientId === match[1]))
         problems.push(`${action.id} 的文字引用缺少用量表`);
-    if (strict && /\d+(?:\.\d+)?\s*(?:g\b|ml\b|克|毫升|茶匙|汤匙)/i.test(action.action))
+    if (
+      strict &&
+      /(?:\d+(?:\.\d+)?|[一二两三四五六七八九十半]+)\s*(?:kg\b|g\b|ml\b|千克|公斤|克(?!力)|毫升|茶匙|汤匙|大勺|小勺)/i.test(
+        action.action.normalize('NFKC'),
+      )
+    )
       problems.push(`${action.id} 不得硬编码食材用量，使用占位引用`);
   }
   if (strict)
@@ -92,8 +160,10 @@ export function validateContent(input: unknown, preferences?: Preferences, stric
           `${ingredient.name} 用量分配之和不等于 1（当前 ${consumed.get(ingredient.id) ?? 0}；${allocations.join('，') || '未分配'}）`,
         );
       }
-      if (ingredient.quantity === null && !ingredient.amountText)
+      if (ingredient.quantity === null && !ingredient.amountText.trim())
         problems.push(`${ingredient.name} 缺少定性用量说明`);
+      if (ingredient.quantity !== null && !ingredient.unit.trim())
+        problems.push(`${ingredient.name} 缺少计量单位`);
     }
   const before = new Set<string>();
   for (const step of content.steps) {
@@ -104,67 +174,41 @@ export function validateContent(input: unknown, preferences?: Preferences, stric
   if (preferences) {
     const conflict = restrictionConflict(content, preferences);
     if (conflict) problems.push(conflict);
-    if (
-      preferences.cookware.length &&
-      !content.cookware.every(
-        (tool) =>
-          /无需加热|无需锅具/.test(tool) ||
-          /^(?:[大小]?碗|拌菜碗|盘子?|[菜厨]刀|砧板|案板|筷子|勺子|滤网|漏勺)$/.test(tool) ||
-          preferences.cookware.some(
-            (available) => tool.includes(available) || available.includes(tool),
-          ),
-      )
-    )
-      problems.push('所需锅具与现有锅具不匹配');
+    if (cookwareConflict(content, preferences)) problems.push('所需锅具与现有锅具不匹配');
   }
   if (problems.length) throw new Error(problems.slice(0, 12).join('；'));
   return content;
 }
+export function cookwareConflict(content: Content, preferences: Preferences): boolean {
+  if (!preferences.cookware.length) return false;
+  const tools = (name: string) =>
+    (name.match(recognizedCookware) ?? [name.trim()]).map((tool) =>
+      tool.replace(/^(电饭锅|高压锅)$/, (_, alias: string) =>
+        alias === '电饭锅' ? '电饭煲' : '压力锅',
+      ),
+    );
+  const available = new Set(preferences.cookware.flatMap(tools));
+  return content.cookware
+    .flatMap((entry) => entry.split(/[、/＋+，,]|和|与/).flatMap(tools))
+    .some(
+      (tool) =>
+        !/^(?:无需加热|无需锅具|[大小]?碗|拌菜碗|盘子?|[菜厨]刀|砧板|案板|筷子|勺子|滤网|漏勺)$/.test(
+          tool,
+        ) && !available.has(tool),
+    );
+}
+
 export function validateRequestedAmounts(content: Content, userText: string): Content {
-  const synonyms: Record<string, string[]> = {
-    番茄: ['西红柿'],
-    西红柿: ['番茄'],
-    鸡蛋: ['鸡蛋'],
-    鸡胸肉: ['鸡胸'],
-  };
-  const normalized = (quantity: number, unit: string) =>
-    unit === 'kg' || unit === '千克'
-      ? [quantity * 1000, 'g']
-      : unit === '斤'
-        ? [quantity * 500, 'g']
-        : unit === '克'
-          ? [quantity, 'g']
-          : unit === '毫升'
-            ? [quantity, 'ml']
-            : [quantity, unit];
-  for (const ingredient of content.ingredients.filter((i) => i.group === '主料')) {
-    const names = [ingredient.name, ...(synonyms[ingredient.name] ?? [])]
-      .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('|');
-    const unit = '(kg|千克|斤|g|克|ml|毫升|个|根|片|只|条|颗|块|枚)';
-    const after = new RegExp(
-      `(?:${names})\\s*(?:有|约|大约)?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}`,
-      'gi',
-    );
-    const before = new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${unit}\\s*(?:的)?(?:${names})`, 'gi');
-    const matches = [...userText.matchAll(after), ...userText.matchAll(before)].sort(
-      (a, b) => (a.index ?? 0) - (b.index ?? 0),
-    );
-    const latest = matches.at(-1);
-    if (!latest) continue;
-    const [expected, expectedUnit] = normalized(Number(latest[1]), latest[2].toLowerCase());
-    const [actual, actualUnit] = normalized(
-      ingredient.quantity ?? NaN,
-      ingredient.unit.toLowerCase(),
-    );
-    if (
-      expectedUnit !== actualUnit ||
-      Math.abs(Number(expected) - Number(actual)) > 0.01 ||
-      !Number.isFinite(actual)
-    )
-      throw new Error(`${ingredient.name} 未遵守本次明确用量 ${latest[1]}${latest[2]}`);
-  }
+  const conflict = requestedAmountConflict(content, userText);
+  if (conflict) throw new Error(conflict);
   return content;
+}
+export function matchesRecipeRequest(
+  content: Content,
+  preferences: Preferences,
+  requirements: string,
+) {
+  return !cookwareConflict(content, preferences) && !requestedAmountConflict(content, requirements);
 }
 export { ingredientAmount, renderAction, contentSearchText } from './contentText';
 export function applyPatch(
@@ -201,6 +245,7 @@ export function applyPatch(
     if (!original) throw new Error('首版调整不允许新增食材，请选择现有材料');
     if (consumedIds.has(ingredient.id) && JSON.stringify(original) !== JSON.stringify(ingredient))
       throw new Error('已经使用的食材用量不可改写');
+    if (ingredient.name !== original.name) throw new Error('调整不能把原有食材替换成其他食材');
   }
   if (
     !patch.steps.length &&

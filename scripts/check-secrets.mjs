@@ -4,7 +4,8 @@ import { join } from 'node:path';
 const config = JSON.parse(
   (await readFile('.local/model.json', 'utf8').catch(() => '{}')).replace(/^\uFEFF/, ''),
 );
-if (!config.key) {
+const key = process.env.COOKPILOT_DEEPSEEK_KEY?.trim() || config.key;
+if (!key) {
   console.log('No local credential fixture; skipped credential-specific scan.');
   process.exit(0);
 }
@@ -26,7 +27,7 @@ await collect('dist');
 const hits = [];
 for (const path of candidates) {
   const content = await readFile(path).catch(() => null);
-  if (content?.includes(Buffer.from(config.key))) hits.push(path);
+  if (content?.includes(Buffer.from(key))) hits.push(path);
 }
 if (hits.length) throw new Error(`Credential detected in publishable files: ${hits.join(', ')}`);
 console.log(

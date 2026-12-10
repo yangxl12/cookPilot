@@ -10,6 +10,7 @@ const context = await browser.newContext({
   hasTouch: true,
 });
 const page = await context.newPage();
+const testKey = process.env.COOKPILOT_DEEPSEEK_KEY?.trim();
 const usage = [];
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
@@ -19,12 +20,33 @@ page.on('response', async (response) => {
     response.request().method() === 'POST'
   ) {
     const body = await response.json().catch(() => ({}));
-    usage.push({ status: response.status(), model: body.model, usage: body.usage });
+    const { responseEnd } = response.request().timing();
+    usage.push({
+      stage: response.url().endsWith('/tools/search') ? 'search' : 'model',
+      status: response.status(),
+      durationMs: responseEnd >= 0 ? Math.round(responseEnd) : undefined,
+      model: body.model,
+      usage: body.usage,
+    });
   }
 });
 const summary = { origin: 'http://localhost:5173', browser: 'Chrome', checks: [], usage, errors };
 try {
-  await page.goto('http://localhost:5173/');
+  await page.goto(summary.origin);
+  if (testKey) {
+    await page.evaluate(async (key) => {
+      const { saveModel } = await import('/src/storage/repository.ts');
+      await saveModel(
+        {
+          id: 'live-deepseek-flash',
+          name: 'DeepSeek Flash',
+          url: 'https://api.deepseek.com',
+          model: 'deepseek-flash',
+        },
+        key,
+      );
+    }, testKey);
+  }
   await page
     .getByRole('button', { name: 'DeepSeek Flash', exact: true })
     .waitFor({ timeout: 20000 });
@@ -150,7 +172,7 @@ try {
     '.local/live-runs.jsonl',
     `${JSON.stringify({ timestamp: new Date().toISOString(), ...summary })}\n`,
   );
-  await context.storageState({ path: '.local/live-state.json', indexedDB: true });
+  if (!testKey) await context.storageState({ path: '.local/live-state.json', indexedDB: true });
   console.log(JSON.stringify(summary, null, 2));
   await browser.close();
 }

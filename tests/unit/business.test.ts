@@ -10,6 +10,7 @@ import {
   newSession,
   openBuiltin,
   pruneHistory,
+  reuseRecipe,
   saveModel,
   saveProposal,
   startTimer,
@@ -85,6 +86,24 @@ describe('正式数据不变量', () => {
     expect(await db.recipes.count()).toBe(1);
     expect(identity('西红柿炒鸡蛋')).toBe(identity('番茄炒蛋'));
     expect(identity('番茄鸡蛋汤')).not.toBe(identity('番茄炒蛋'));
+  });
+  it('用量不同就创建新版本，旧制作记录仍保留原来的份量', async () => {
+    const { session } = await create();
+    const request = '番茄六两、盐1克';
+    expect(await reuseRecipe(candidate.name, prefs, request)).toBeUndefined();
+    const content = structuredClone(contentExample);
+    content.ingredients[0].quantity = 300;
+    content.ingredients[3].quantity = 1;
+    const tasks = await Promise.all(['c1', 'c2'].map((id) => createTask('generate', id, model)));
+    const results = await Promise.all(
+      tasks.map((task) => commitGeneration(task.id, content, candidate, prefs, request)),
+    );
+    expect(results[0].id).toBe(results[1].id);
+    expect(results[0].recipeId).toBe(session.recipeId);
+    expect(await db.versions.count()).toBe(2);
+    expect((await db.versions.get(results[0].versionId))?.parentId).toBe(session.versionId);
+    expect((await db.versions.get(session.versionId))?.content.ingredients[0].quantity).toBe(400);
+    expect((await reuseRecipe(candidate.name, prefs, request))?.id).toBe(results[0].id);
   });
   it('取消后禁止旧结果入库', async () => {
     const task = await createTask('generate', 'c', model);
@@ -295,6 +314,34 @@ describe('模型内容与本地资料', () => {
       contentExample,
     );
     expect(() => validateRequestedAmounts(contentExample, '番茄800g，鸡蛋3个')).toThrow('明确用量');
+  });
+  it('用户明确指定调味用量和常见缺失食材时必须核对', () => {
+    expect(validateRequestedAmounts(contentExample, '番茄０．４公斤，鸡蛋三枚，食盐两克')).toEqual(
+      contentExample,
+    );
+    expect(() => validateRequestedAmounts(contentExample, '食盐半克')).toThrow('明确用量');
+    expect(() => validateRequestedAmounts(contentExample, '加100克土豆')).toThrow(
+      '缺少本次指定的用量',
+    );
+  });
+  it('锅具以本次明确限制为准，组合名称逐个检查', () => {
+    const current = effectivePreferences(prefs, '只能用炒锅。改成只用电饭锅和微波炉。');
+    expect(current.cookware).toEqual(['电饭锅', '微波炉']);
+    expect(
+      validateContent({ ...contentExample, cookware: ['电饭煲和微波炉'] }, current),
+    ).toBeTruthy();
+    expect(() =>
+      validateContent({ ...contentExample, cookware: ['电饭煲和烤箱'] }, current),
+    ).toThrow('锅具');
+  });
+  it('处理并列过敏原和复合调料，同时尊重否定表述', () => {
+    const current = effectivePreferences(prefs, '我对花生不过敏，但我对芝麻和牛奶严重过敏');
+    const content = structuredClone(contentExample);
+    content.ingredients[2].name = '香油';
+    content.ingredients[3].name = '芝士';
+    expect(restrictionConflict(content, current)).toContain('香油、芝士');
+    content.ingredients[2].name = '花生油';
+    expect(restrictionConflict(content, current)).not.toContain('花生油');
   });
   it('所有必需锅具都要满足，不能只匹配其中一个', () => {
     const content = { ...contentExample, cookware: ['炒锅', '烤箱'] };

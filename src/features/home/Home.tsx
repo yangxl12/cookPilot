@@ -23,8 +23,14 @@ import {
 import { useMessagePage } from '../../shared/useMessagePage';
 import { commitGeneration, reuseRecipe, latestVersion } from '../../storage/repository';
 import { uid, type Candidate, type Content, type RecipeVersion } from '../../domain/schema';
-import { restrictionConflict, identity, effectivePreferences } from '../../domain/rules';
+import {
+  restrictionConflict,
+  identity,
+  effectivePreferences,
+  matchesRecipeRequest,
+} from '../../domain/rules';
 import { TaskTimeoutError } from '../../services/ai/budget';
+import { search } from '../../services/ai/search';
 import { MessageHistory } from '../../shared/MessageHistory';
 import { HomeComposer } from './HomeComposer';
 import { ActionButton } from '../../shared/ActionButton';
@@ -83,14 +89,17 @@ export function Home() {
     for (const version of rows) if (version) latest.set(version.recipeId, version);
     return latest;
   }, [recipeIds]);
+  const requirements = conversation?.requirements ?? '';
   const preferences = useMemo(
-    () => effectivePreferences(data.preferences, conversation?.requirements ?? ''),
-    [data.preferences, conversation],
+    () => effectivePreferences(data.preferences, requirements),
+    [data.preferences, requirements],
   );
   const [draft, setDraft] = useState<{
     taskId: string;
     content: Content;
     candidate: Candidate;
+    requirements: string;
+    preferences: typeof preferences;
   } | null>(null);
   const [composerRevision, setComposerRevision] = useState(0);
   const bottom = useRef<HTMLDivElement>(null);
@@ -142,14 +151,14 @@ export function Home() {
         const history = (await recentMessages(id))
           .filter((m) => !m.status || m.status === 'done')
           .map((m) => ({ role: m.role, content: m.text }));
-        history.unshift({ role: 'user', content: `明确要求：${saved?.requirements ?? ''}` });
         const restrictions = effectivePreferences(data.preferences, saved?.requirements ?? '');
         const result = await recommend(
           model,
           history,
           restrictions,
-          data.recipes.filter((r) => r.source === 'ai').map((r) => r.name),
+          [...recipesByName.values()].map((r) => r.name),
           signal,
+          saved?.requirements ?? '',
         );
         if (!valid()) return;
         await db.transaction('rw', [db.tasks, ...messageTables], async () => {
@@ -177,7 +186,7 @@ export function Home() {
     let conflict = false;
     const reused = await app.safe(async () => {
       try {
-        return await reuseRecipe(candidate.name, preferences);
+        return await reuseRecipe(candidate.name, preferences, requirements);
       } catch (error) {
         conflict = true;
         throw error;
@@ -196,31 +205,38 @@ export function Home() {
       'generate',
       conversation?.id ?? '',
       async ({ task, model, signal, valid, stage }) => {
-        const [{ generate }, { search }] = await Promise.all([
-          import('../../services/ai/cooking'),
-          import('../../services/ai/search'),
-        ]);
+        const { generate } = await import('../../services/ai/cooking');
         stage('正在核对做法…');
-        const references = await search(model, `${candidate.name} 做法 食材用量`, { signal });
+        const [references, history] = await Promise.all([
+          search(model, `${candidate.name} 做法 食材用量`, { signal, minScore: 1.5 }),
+          recentMessages(conversation?.id ?? ''),
+        ]);
         if (!valid()) return;
         stage(`正在生成 ${candidate.name}…`);
         const content = await generate(
           model,
           candidate,
-          `${conversation?.requirements ?? ''}\n${(await recentMessages(conversation?.id ?? '')).map((m) => `${m.role}: ${m.text}`).join('\n')}`,
+          history
+            .filter((message) => !message.status || message.status === 'done')
+            .map((message) => `${message.role}: ${message.text}`)
+            .join('\n'),
           preferences,
           signal,
-          conversation?.requirements ?? '',
+          requirements,
           references,
         );
         if (!valid()) return;
-        setDraft({ taskId: task.id, content, candidate });
-        const session = await commitGeneration(task.id, content, candidate, preferences);
+        setDraft({ taskId: task.id, content, candidate, requirements, preferences });
+        const session = await commitGeneration(
+          task.id,
+          content,
+          candidate,
+          preferences,
+          requirements,
+        );
         setDraft(null);
         if (valid()) {
-          app.notify(
-            references.length ? `菜谱已保存 · 联网核对 ${references.length} 篇` : '菜谱已保存',
-          );
+          app.notify('菜谱已保存');
           await app.navigate({ page: 'cook', sessionId: session.id });
         }
       },
@@ -319,7 +335,11 @@ export function Home() {
                   </p>
                   {message.candidates?.map((candidate, index) => {
                     const recipe = recipesByName.get(identity(candidate.name));
-                    const version = recipe ? latestVersions?.get(recipe.id) : undefined;
+                    const saved = recipe ? latestVersions?.get(recipe.id) : undefined;
+                    const version =
+                      saved && matchesRecipeRequest(saved.content, preferences, requirements)
+                        ? saved
+                        : undefined;
                     const conflict = version
                       ? restrictionConflict(version.content, preferences)
                       : candidate.blocked;
@@ -367,7 +387,8 @@ export function Home() {
                     draft.taskId,
                     draft.content,
                     draft.candidate,
-                    preferences,
+                    draft.preferences,
+                    draft.requirements,
                   );
                   setDraft(null);
                   await app.navigate({ page: 'cook', sessionId: session.id });

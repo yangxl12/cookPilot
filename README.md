@@ -13,22 +13,22 @@ npm run dev
 
 打开 [http://localhost:5173](http://localhost:5173)。开发服务支持局域网访问，终端会打印本机地址；手机和电脑在同一网络时可用该地址试用。HTTP 局域网地址不提供 PWA 安装，正式安装需 HTTPS。
 
-本机已配置 DeepSeek Flash，模型名称为 `deepseek-flash`。私密配置位于被 Git 忽略的 `.local/model.json`，开发服务器仅向本机回环地址提供一次初始化；已存在的用户模型配置优先。删除模型或清空数据后不会重新添加它。
+本机可通过 Git 忽略的 `.local/model.json` 配置 DeepSeek Flash（`deepseek-flash`）。开发服务器仅向本机回环地址提供一次初始化，已存在的用户模型配置优先。删除模型或清空数据后不会重新添加它。
 
 从其他电脑拉取代码、从手机访问局域网地址，或运行正式构建时，在「我的厨房 → 添加模型」填写接口地址、自己的 API Key 和模型名称。支持兼容 Chat Completions 的 HTTPS 接口，地址可填根路径、`/v1` 或完整 `/chat/completions`。接口必须允许浏览器跨域；失败会显示真实错误。
 
-截至 2026-10-13，按 [DeepSeek 官方模型说明](https://api-docs.deepseek.com/quick_start/pricing/) 提供 Flash（`deepseek-flash`，对应 V4.1-Flash）和 V4 Pro（`deepseek-v4-pro`）两种快速配置，接口均为 `https://api.deepseek.com`。默认使用 Flash；按照 [思考模式说明](https://api-docs.deepseek.com/guides/thinking_mode/)，交互请求显式发送 `thinking: { type: 'disabled' }`，推荐、生成与问答启用 JSON Output，并保留各自输出预算。官方 JSON 模式只保证合法 JSON，应用仍校验字段、用量与引用；常见难度“容易 / 中等 / 困难”统一为“简单 / 适中 / 有点挑战”。
+截至 2026-12-10，官方快速配置使用 `deepseek-flash`（V4.1-Flash-1017）与 `deepseek-v4-pro`。默认使用 Flash。推荐、菜谱和制作问答均使用 Chat Completions，明确关闭思考模式并启用 JSON Output。空白或无效 JSON 会有限重试，完整菜谱被截断会在同一个 60 秒任务内用较高输出预算重新生成。应用完成结构和业务校验后才保存结果，本地指标记录耗时和可用的 Token、上下文缓存计数。[模型与价格](https://api-docs.deepseek.com/quick_start/pricing/) · [思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [JSON Output](https://api-docs.deepseek.com/guides/json_mode/) · [上下文缓存](https://api-docs.deepseek.com/guides/kv_cache/)
 
 官方已于 2026-07-24 [停用 `deepseek-chat` 与 `deepseek-reasoner`](https://api-docs.deepseek.com/news/news260424/)。启动时移除指向官方接口的这两种旧配置及对应凭据，当前选中项自动切换至剩余配置；旧 Demo 迁移也会跳过它们。旧 Flash 别名统一为 `deepseek-flash`，原 API Key 保留。第三方兼容服务的模型名由其服务决定。
 
-选中 DeepSeek 官方接口时，生成完整菜谱前会先调用[网页搜索](https://api-docs.deepseek.com/zh-cn/guides/search/)（`POST /v1/tools/search`）取 5 篇做法摘要，让模型据此核对用料和处理顺序，再输出完整 JSON。制作中的问答也可联网：输入框旁的地球按钮默认开启，选择会记住；只取 3 篇 rerank 分数 ≥ 1.15 的结果，并限定用于回答品牌、设备、营养等菜谱之外的事实，不得据此修改当前菜谱。首页推荐不联网。
+DeepSeek 的内置联网工具和 JSON Output 不能在同一个 Chat Completions 请求中使用。CookPilot 通过独立 Search API 在生成菜谱前取最多 5 篇做法摘要。灶台边的步骤、火候和进度问题直接用当前菜谱回答。涉及品牌、说明书、营养或主动查证时，开启地球按钮才会搜索，使用最多 3 篇 rerank ≥ 1.5 的摘要。回答里的可点击来源只接受此次检索返回的网页。搜索超过 3.5 秒或无可用结果时继续作答。[网页搜索与抓取](https://api-docs.deepseek.com/zh-cn/guides/search/) · [联网工具兼容性](https://api-docs.deepseek.com/guides/web_tools/)
 
-搜索按请求计费（每 1000 次 5 元，无结果不计费），失败、超时、没有可用结果或第三方接口一律静默跳过，不影响生成或回答。检索只取摘要、不抓正文，摘要会去掉 Markdown 标记并截断（生成 600 字、问答 400 字）。
+过敏校验覆盖常见复合调味品，例如芝麻与香油、奶类与芝士。肉类熟度提示使用食物中心温度。营养回答要求交代计量口径与估算前提，缺少数据时标明缺项。过敏和营养判断仍取决于实际配料标签与食材用量。[FDA 食物过敏原](https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies) · [FoodSafety.gov 安全中心温度](https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures) · [USDA FoodData Central](https://fdc.nal.usda.gov/)
 
 ## 首版功能
 
 - 自然语言对话与候选推荐，选中一道才生成完整指南；DeepSeek 官方接口会先联网核对做法。结构和用量检查通过后原子保存。
-- AI 菜谱、独立制作记录、再次制作、删除、已知别名复用与忌口冲突提示。
+- AI 菜谱、独立制作记录、再次制作、删除、已知别名复用与忌口冲突提示。本次明确用量或锅具与旧版不合时，在同一道菜下保存新版本。
 - 200 道本地菜谱，支持搜索和分类，点选即可使用，无需模型或联网。
 - 准备卡和逐步烹饪卡、滑动、步骤目录、查看位置与备菜勾选恢复。
 - 制作记录独立心得、多计时、暂停和继续、跨页入口、按截止时间恢复。
@@ -80,7 +80,7 @@ npm run preview          # http://localhost:4173/cookPilot/
 
 生成前会在本地消解备菜依赖、补齐已分配食材的零比例引用及遗漏的用量占位符；不更改食材总量或推测缺失的正比例分配。重复分配、未知引用、错误步骤依赖、明确用量、忌口与锅具冲突仍须通过严格校验。模型收到的分配错误包含当前总和与分配位置，菜名也在保存前纳入自动修复。
 
-`npm run test:live` **会调用真实模型**，仅手动按需执行，需要先启动开发服务并准备本机私密配置。一次流程包含连接、推荐、一道完整生成、问答和一次调整；完整生成最多追加两次内容修复，网络、超时、认证等请求错误不自动重试。结果写入 `.local/`，不纳入 Git。普通测试不会消耗真实模型用量。
+`npm run test:live` **会调用真实模型**，仅手动按需执行，需要先启动开发服务，并配置本机私密文件或在环境变量 `COOKPILOT_DEEPSEEK_KEY` 提供测试 Key。一次流程包含连接、推荐、一道完整生成、问答和一次调整；完整生成最多追加两次内容修复，超时、认证或其他 HTTP 错误会直接结束。结果写入 `.local/`，不纳入 Git。普通测试不会消耗真实模型用量。
 
 `npm run recipes:build` 从 `docs/中外经典家常菜200道.md` 重建结构化资源，不调用模型。来源原文中的混合、定性用量会保留，不编造精确分配。自动验证保证结构、引用和来源完整，不能代替逐道实做。
 

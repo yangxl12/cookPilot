@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { canSearch, referenceBlock, search } from '../../src/services/ai/search';
-import { searchEndpoint } from '../../src/services/ai/providers';
+import {
+  canSearch,
+  cookingSearchQuery,
+  referenceBlock,
+  search,
+} from '../../src/services/ai/search';
 
 const model = {
   id: 'test',
@@ -17,8 +21,11 @@ it.each([
   ['https://api.deepseek.com/', 'https://api.deepseek.com/v1/tools/search'],
   ['https://api.deepseek.com/v1', 'https://api.deepseek.com/v1/tools/search'],
   ['https://api.deepseek.com/v1/chat/completions', 'https://api.deepseek.com/v1/tools/search'],
-])('%s 拼出固定的搜索地址', (base, expected) => {
-  expect(searchEndpoint(base)).toBe(expected);
+])('%s 使用固定的官方搜索地址', async (base, expected) => {
+  const fetcher = vi.fn().mockResolvedValue(payload([]));
+  vi.stubGlobal('fetch', fetcher);
+  await search({ ...model, url: base }, '番茄炒蛋');
+  expect(fetcher.mock.calls[0][0]).toBe(expected);
 });
 
 it('只有官方接口且带 Key 时才启用搜索，第三方不占用额度', async () => {
@@ -64,7 +71,7 @@ it('丢弃没有正文或不是网页的条目，摘要清理 Markdown 并截断
     ),
   );
   const references = await search(model, '宫保鸡丁');
-  expect(references.map((r) => r.title)).toEqual(['A', 'C', 'E', 'https://f.example/6']);
+  expect(references.map((r) => r.title)).toEqual(['A', 'C', 'E', 'f.example']);
   expect(references[1].summary).toBe('短摘要');
   expect(references[2].summary.startsWith('标题\n鸡腿肉 120 克，参考\n长')).toBe(true);
   expect(references[2].summary).toHaveLength(601);
@@ -131,4 +138,26 @@ it('按 rerank 分数丢弃弱相关，未知分数不过滤', async () => {
   const strong = await search(model, '宫保鸡丁', { minScore: 1.5, maxChars: 2 });
   expect(strong.map((r) => r.title)).toEqual(['相关', '未知']);
   expect(strong[0].summary).toBe('正文');
+});
+
+it('普通操作直接走当前菜谱，品牌、营养或明确查证才检索', () => {
+  expect(cookingSearchQuery('锅里的鸡蛋接下来怎么炒？')).toBe('');
+  expect(cookingSearchQuery('请查一下这个品牌的营养标签')).toBe('请查一下这个品牌的营养标签');
+});
+
+it('过滤无法引用的网页、重复摘要与未评级结果', async () => {
+  const row = { title: '品牌说明', summary: '来自品牌', rerank_score: 2 };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      payload([
+        { ...row, url: 'https://a.example/label#detail' },
+        { ...row, url: 'https://a.example/label' },
+        { ...row, url: 'https://user:pass@a.example/label' },
+        { ...row, url: 'https://a.example/unrated', rerank_score: null },
+      ]),
+    ),
+  );
+  const references = await search(model, '品牌说明', { minScore: 1.5, requireScore: true });
+  expect(references.map(({ url }) => url)).toEqual(['https://a.example/label']);
 });
