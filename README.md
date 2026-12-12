@@ -19,7 +19,7 @@ npm run dev
 
 截至 2026-12-12，官方快速配置使用 `deepseek-flash`（V4.1-Flash-1017）与 `deepseek-v4-pro`。默认使用 Flash。推荐、菜谱和制作问答均使用 Chat Completions，明确关闭思考模式并启用 JSON Output。空白或无效 JSON 会有限重试，完整菜谱被截断会在同一个 60 秒任务内用较高输出预算重新生成。应用完成结构和业务校验后才保存结果，本地指标记录耗时和可用的 Token、上下文缓存计数。[模型与价格](https://api-docs.deepseek.com/quick_start/pricing/) · [思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [JSON Output](https://api-docs.deepseek.com/guides/json_mode/) · [上下文缓存](https://api-docs.deepseek.com/guides/kv_cache/)
 
-首条提问超过 28 个字符时，官方 Flash 随推荐请求开启[会话标题](https://api-docs.deepseek.com/zh-cn/guides/conversation_title/)。标题生成可能额外等待最多 5 秒。没有标题时沿用原提问前 28 个字符。短问题、后续对话、Pro 与其他服务均不请求标题。原文完整保留，历史与搜索使用同一个标题。
+首条提问超过 28 个字符时，官方 Flash 在推荐 JSON 内一并生成可选的短标题，按正常 Token 计费。DeepSeek 的独立标题参数与 JSON 模式互斥，因此不传该参数。没有标题时沿用原提问前 28 个字符。短问题、后续对话、Pro 与其他服务均不请求标题。原文完整保留，历史与搜索使用同一个标题。
 
 官方已于 2026-07-24 [停用 `deepseek-chat` 与 `deepseek-reasoner`](https://api-docs.deepseek.com/news/news260424/)。启动时移除指向官方接口的这两种旧配置及对应凭据，当前选中项自动切换至剩余配置；旧 Demo 迁移也会跳过它们。旧 Flash 别名统一为 `deepseek-flash`，原 API Key 保留。第三方兼容服务的模型名由其服务决定。
 
@@ -82,7 +82,7 @@ npm run preview          # http://localhost:4173/cookPilot/
 
 生成前会在本地消解备菜依赖、补齐已分配食材的零比例引用及遗漏的用量占位符；不更改食材总量或推测缺失的正比例分配。重复分配、未知引用、错误步骤依赖、明确用量、忌口与锅具冲突仍须通过严格校验。模型收到的分配错误包含当前总和与分配位置，菜名也在保存前纳入自动修复。
 
-`npm run test:live` **会调用真实模型**，仅手动按需执行，需要先启动开发服务，并配置本机私密文件或在环境变量 `COOKPILOT_DEEPSEEK_KEY` 提供测试 Key。一次流程包含连接、推荐、一道完整生成、问答和一次调整；完整生成最多追加两次内容修复，超时、认证或其他 HTTP 错误会直接结束。结果写入 `.local/`，不纳入 Git。普通测试不会消耗真实模型用量。
+`npm run test:live` **会调用真实模型**，仅手动按需执行，需要先启动开发服务，并配置本机私密文件或在环境变量 `COOKPILOT_DEEPSEEK_KEY` 提供测试 Key。脚本仅对官方 Flash 进行验证，浏览器数据库中只存测试占位符，在请求官方对话与搜索接口时注入密钥。一次流程包含连接、长问题推荐、一道完整生成、问答和一次调整；完整生成最多追加两次内容修复，超时、认证或其他 HTTP 错误会直接结束。结果写入 `.local/`，不纳入 Git。普通测试不会消耗真实模型用量。
 
 `npm run recipes:build` 从 `docs/中外经典家常菜200道.md` 重建结构化资源，不调用模型。来源原文中的混合、定性用量会保留，不编造精确分配。自动验证保证结构、引用和来源完整，不能代替逐道实做。
 

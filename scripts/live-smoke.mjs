@@ -1,16 +1,50 @@
 import { chromium } from '@playwright/test';
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 
 // Explicit opt-in command. At most one connection, recommendation, generation
 // (plus up to two content repairs), question and adjustment. Never part of npm test.
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const provider = 'https://api.deepseek.com';
+async function loadTestKey() {
+  const key = process.env.COOKPILOT_DEEPSEEK_KEY?.trim();
+  if (key) return key;
+  const config = JSON.parse(
+    (await readFile('.local/model.json', 'utf8').catch(() => '{}')).replace(/^\uFEFF/, ''),
+  );
+  if (config.url && new URL(config.url).origin !== provider)
+    throw new Error('真实测试仅支持 DeepSeek 官方接口，请单独指定 COOKPILOT_DEEPSEEK_KEY');
+  return config.key?.trim();
+}
+const testKey = await loadTestKey();
+if (!testKey) throw new Error('请先配置 COOKPILOT_DEEPSEEK_KEY 或 .local/model.json');
+delete process.env.COOKPILOT_DEEPSEEK_KEY;
+const browser = await chromium.launch({
+  channel: process.env.CI ? undefined : 'chrome',
+  headless: true,
+});
 const context = await browser.newContext({
   viewport: { width: 390, height: 844 },
   isMobile: true,
   hasTouch: true,
 });
 const page = await context.newPage();
-const testKey = process.env.COOKPILOT_DEEPSEEK_KEY?.trim();
+// Exercise credential lookup/export with a marker. The actual key only enters outgoing API headers.
+const marker = 'cookpilot-live-test-marker';
+await page.route('http://localhost:5173/__local-model', (route) =>
+  route.fulfill({
+    json: { name: 'DeepSeek Flash', url: provider, model: 'deepseek-flash', key: marker },
+  }),
+);
+await page.route(`${provider}/**`, (route) => {
+  const request = route.request();
+  const headers = request.headers();
+  if (
+    request.method() !== 'POST' ||
+    ![`${provider}/chat/completions`, `${provider}/v1/tools/search`].includes(request.url()) ||
+    headers.authorization !== `Bearer ${marker}`
+  )
+    return route.abort();
+  return route.continue({ headers: { ...headers, authorization: `Bearer ${testKey}` } });
+});
 const usage = [];
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
@@ -30,23 +64,15 @@ page.on('response', async (response) => {
     });
   }
 });
-const summary = { origin: 'http://localhost:5173', browser: 'Chrome', checks: [], usage, errors };
+const summary = {
+  origin: 'http://localhost:5173',
+  browser: browser.version(),
+  checks: [],
+  usage,
+  errors,
+};
 try {
   await page.goto(summary.origin);
-  if (testKey) {
-    await page.evaluate(async (key) => {
-      const { saveModel } = await import('/src/storage/repository.ts');
-      await saveModel(
-        {
-          id: 'live-deepseek-flash',
-          name: 'DeepSeek Flash',
-          url: 'https://api.deepseek.com',
-          model: 'deepseek-flash',
-        },
-        key,
-      );
-    }, testKey);
-  }
   await page
     .getByRole('button', { name: 'DeepSeek Flash', exact: true })
     .waitFor({ timeout: 20000 });
@@ -61,7 +87,9 @@ try {
   summary.checks.push({ check: 'real browser direct connection', result: connection });
   await page
     .getByRole('textbox', { name: '描述做菜需求' })
-    .fill('想做西红柿炒鸡蛋，番茄400g、鸡蛋3个，清淡，不放辣椒。');
+    .fill(
+      '想做西红柿炒鸡蛋，番茄400g、鸡蛋3个，清淡，不放辣椒，家里有盐、油和葱，只推荐这一道菜。',
+    );
   await page.getByRole('button', { name: '发送消息' }).click();
   const candidate = page
     .locator('.recommendation')
@@ -141,7 +169,8 @@ try {
     const credentials = await db.credentials.toArray();
     return {
       versions: await db.versions.count(),
-      secretExcluded: credentials.every((c) => !c.key || !output.includes(c.key)),
+      secretExcluded:
+        credentials.length === 1 && !!credentials[0].key && !output.includes(credentials[0].key),
     };
   });
   if (final.versions !== 2 || !final.secretExcluded || errors.length)
@@ -167,12 +196,13 @@ try {
     .catch(() => undefined);
   process.exitCode = 1;
 } finally {
-  await writeFile('.local/live-summary.json', JSON.stringify(summary, null, 2));
+  const redact = (_, value) =>
+    typeof value === 'string' ? value.replaceAll(testKey, '[redacted]') : value;
+  await writeFile('.local/live-summary.json', JSON.stringify(summary, redact, 2));
   await appendFile(
     '.local/live-runs.jsonl',
-    `${JSON.stringify({ timestamp: new Date().toISOString(), ...summary })}\n`,
+    `${JSON.stringify({ timestamp: new Date().toISOString(), ...summary }, redact)}\n`,
   );
-  if (!testKey) await context.storageState({ path: '.local/live-state.json', indexedDB: true });
-  console.log(JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify(summary, redact, 2));
   await browser.close();
 }

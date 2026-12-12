@@ -44,7 +44,6 @@ export async function chat(
     json?: boolean;
     maxTokens?: number;
     timeoutMs?: number;
-    onTitle?: (title: string) => void;
   } = {},
 ): Promise<string> {
   const inputChars = checkInputBudget(messages);
@@ -90,8 +89,6 @@ export async function chat(
     // DeepSeek defaults to thinking; disable it to keep interactive requests small.
     if (isDeepSeek(snapshot.url)) {
       body.thinking = { type: 'disabled' };
-      // https://api-docs.deepseek.com/zh-cn/guides/conversation_title/
-      if (options.onTitle && body.model === 'deepseek-flash') body.title = { enabled: true };
     }
     const requestBody = JSON.stringify(body);
     const send = () =>
@@ -161,14 +158,6 @@ export async function chat(
     const content = choice?.message?.content;
     if (typeof content !== 'string' || !content.trim())
       throw new ModelOutputError('empty', '模型返回空内容，请重试');
-    const title = choice?.message?.title;
-    if (
-      body.title &&
-      typeof title === 'string' &&
-      title.trim() &&
-      (!snapshot.key || !title.includes(snapshot.key))
-    )
-      options.onTitle?.(Array.from(title.trim().replace(/\s+/g, ' ')).slice(0, 28).join(''));
     outcome = 'success';
     return content.trim();
   } catch (error) {

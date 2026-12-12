@@ -550,26 +550,64 @@ it('拒答不按空 JSON 重试，也不回显上游说明', async () => {
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it('标题仅由官方 Flash 提供，缺少标题或空白标题不覆盖原值', async () => {
+it('长首问在 Flash 的推荐 JSON 里生成标题，不混用 DeepSeek 互斥参数', async () => {
   const onTitle = vi.fn();
   const fetcher = vi
     .fn()
     .mockImplementation(async () =>
-      Response.json({ choices: [{ message: { title: '   ', content: 'ok' } }] }),
+      result(JSON.stringify({ text: '可以', candidates: [], conversationTitle: '  家常  晚饭  ' })),
     );
   vi.stubGlobal('fetch', fetcher);
   for (const snapshot of [
     model,
     { ...model, model: 'deepseek-v4-pro' },
     { ...model, url: 'https://example.com' },
-  ])
-    await chat(snapshot, [], { onTitle });
-  expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).title)).toEqual([
-    { enabled: true },
-    undefined,
-    undefined,
+  ]) {
+    await recommend(
+      snapshot,
+      [],
+      defaultPreferences(),
+      [],
+      new AbortController().signal,
+      '',
+      onTitle,
+    );
+  }
+  const bodies = fetcher.mock.calls.map(([, init]) => JSON.parse(init.body));
+  expect(bodies.map((body) => body.messages[0].content.includes('conversationTitle'))).toEqual([
+    true,
+    false,
+    false,
   ]);
-  expect(onTitle).not.toHaveBeenCalled();
+  for (const body of bodies) {
+    expect(body).not.toHaveProperty('title');
+    expect(body.response_format).toEqual({ type: 'json_object' });
+  }
+  expect(onTitle).toHaveBeenCalledExactlyOnceWith('家常 晚饭');
+});
+
+it('缺失、异常或包含凭据的标题不影响有效推荐，长标题按 Unicode 截断', async () => {
+  const onTitle = vi.fn();
+  const titles = [undefined, '  ', 42, model.key, '🍅'.repeat(30)];
+  const fetcher = vi
+    .fn()
+    .mockImplementation(async () =>
+      result(JSON.stringify({ text: '可以', candidates: [], conversationTitle: titles.shift() })),
+    );
+  vi.stubGlobal('fetch', fetcher);
+  while (titles.length) {
+    const response = await recommend(
+      model,
+      [],
+      defaultPreferences(),
+      [],
+      new AbortController().signal,
+      '',
+      onTitle,
+    );
+    expect(response).toEqual({ text: '可以', candidates: [] });
+  }
+  expect(onTitle).toHaveBeenCalledExactlyOnceWith('🍅'.repeat(28));
 });
 
 it('长历史回答不阻断追问，按截止时间提供剩余秒数，计时变化不影响菜谱前缀', async () => {

@@ -702,15 +702,20 @@ test('长问题仅首次请求 Flash 标题，历史与搜索同步且不覆盖�
   const flags: unknown[] = [];
   await page.route('https://api.deepseek.com/chat/completions', async (route) => {
     const body = route.request().postDataJSON();
-    flags.push(body.title);
+    expect(body).not.toHaveProperty('title');
+    expect(body.response_format).toEqual({ type: 'json_object' });
+    flags.push(body.messages[0].content.includes('conversationTitle'));
     await route.fulfill({
       json: {
         choices: [
           {
             finish_reason: 'stop',
             message: {
-              title: flags.length === 1 ? '番茄蛋的两种做法' : '不应被采用',
-              content: JSON.stringify({ text: '可以做汤。', candidates: [] }),
+              content: JSON.stringify({
+                conversationTitle: flags.length === 1 ? '番茄蛋的两种做法' : '不应被采用',
+                text: '可以做汤。',
+                candidates: [],
+              }),
             },
           },
         ],
@@ -725,7 +730,7 @@ test('长问题仅首次请求 Flash 标题，历史与搜索同步且不覆盖�
     await page.getByRole('button', { name: '发送消息' }).click();
     await expect(page.getByText('可以做汤。')).toHaveCount(i + 1);
   }
-  expect(flags).toEqual([{ enabled: true }, undefined]);
+  expect(flags).toEqual([true, false]);
   await page.reload();
   await expect(page.getByText(first)).toBeVisible();
   await page.getByRole('button', { name: '打开菜单' }).click();
