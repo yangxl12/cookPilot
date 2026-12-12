@@ -17,11 +17,13 @@ npm run dev
 
 从其他电脑拉取代码、从手机访问局域网地址，或运行正式构建时，在「我的厨房 → 添加模型」填写接口地址、自己的 API Key 和模型名称。支持兼容 Chat Completions 的 HTTPS 接口，地址可填根路径、`/v1` 或完整 `/chat/completions`。接口必须允许浏览器跨域；失败会显示真实错误。
 
-截至 2026-12-10，官方快速配置使用 `deepseek-flash`（V4.1-Flash-1017）与 `deepseek-v4-pro`。默认使用 Flash。推荐、菜谱和制作问答均使用 Chat Completions，明确关闭思考模式并启用 JSON Output。空白或无效 JSON 会有限重试，完整菜谱被截断会在同一个 60 秒任务内用较高输出预算重新生成。应用完成结构和业务校验后才保存结果，本地指标记录耗时和可用的 Token、上下文缓存计数。[模型与价格](https://api-docs.deepseek.com/quick_start/pricing/) · [思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [JSON Output](https://api-docs.deepseek.com/guides/json_mode/) · [上下文缓存](https://api-docs.deepseek.com/guides/kv_cache/)
+截至 2026-12-12，官方快速配置使用 `deepseek-flash`（V4.1-Flash-1017）与 `deepseek-v4-pro`。默认使用 Flash。推荐、菜谱和制作问答均使用 Chat Completions，明确关闭思考模式并启用 JSON Output。空白或无效 JSON 会有限重试，完整菜谱被截断会在同一个 60 秒任务内用较高输出预算重新生成。应用完成结构和业务校验后才保存结果，本地指标记录耗时和可用的 Token、上下文缓存计数。[模型与价格](https://api-docs.deepseek.com/quick_start/pricing/) · [思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [JSON Output](https://api-docs.deepseek.com/guides/json_mode/) · [上下文缓存](https://api-docs.deepseek.com/guides/kv_cache/)
+
+首条提问超过 28 个字符时，官方 Flash 随推荐请求开启[会话标题](https://api-docs.deepseek.com/zh-cn/guides/conversation_title/)。标题生成可能额外等待最多 5 秒。没有标题时沿用原提问前 28 个字符。短问题、后续对话、Pro 与其他服务均不请求标题。原文完整保留，历史与搜索使用同一个标题。
 
 官方已于 2026-07-24 [停用 `deepseek-chat` 与 `deepseek-reasoner`](https://api-docs.deepseek.com/news/news260424/)。启动时移除指向官方接口的这两种旧配置及对应凭据，当前选中项自动切换至剩余配置；旧 Demo 迁移也会跳过它们。旧 Flash 别名统一为 `deepseek-flash`，原 API Key 保留。第三方兼容服务的模型名由其服务决定。
 
-DeepSeek 的内置联网工具和 JSON Output 不能在同一个 Chat Completions 请求中使用。CookPilot 通过独立 Search API 在生成菜谱前取最多 5 篇做法摘要。灶台边的步骤、火候和进度问题直接用当前菜谱回答。涉及品牌、说明书、营养或主动查证时，开启地球按钮才会搜索，使用最多 3 篇 rerank ≥ 1.5 的摘要。回答里的可点击来源只接受此次检索返回的网页。搜索超过 3.5 秒或无可用结果时继续作答。[网页搜索与抓取](https://api-docs.deepseek.com/zh-cn/guides/search/) · [联网工具兼容性](https://api-docs.deepseek.com/guides/web_tools/)
+DeepSeek 的内置联网工具和 JSON Output 不能在同一个 Chat Completions 请求中使用。CookPilot 通过独立 Search API 在生成菜谱前取最多 5 篇做法摘要。灶台边的步骤、火候和进度问题直接用当前菜谱回答。涉及品牌、说明书、营养或主动查证时，开启地球按钮才会搜索，使用最多 3 篇 rerank ≥ 1.5 的摘要。检索词包含当前菜名，并用 `ori_question` 传递原问题，两项各限 128 个 Unicode 字符。回答里的可点击来源只接受此次检索返回的网页。带参考资料的回答不提供可保存的调整，调整做法时可关闭联网再提问。搜索超过 3.5 秒或无可用结果时继续作答。[网页搜索与抓取](https://api-docs.deepseek.com/zh-cn/guides/search/) · [联网工具兼容性](https://api-docs.deepseek.com/guides/web_tools/)
 
 过敏校验覆盖常见复合调味品，例如芝麻与香油、奶类与芝士。肉类熟度提示使用食物中心温度。营养回答要求交代计量口径与估算前提，缺少数据时标明缺项。过敏和营养判断仍取决于实际配料标签与食材用量。[FDA 食物过敏原](https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies) · [FoodSafety.gov 安全中心温度](https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures) · [USDA FoodData Central](https://fdc.nal.usda.gov/)
 
@@ -54,7 +56,7 @@ npm run format:check
 npm run preview          # http://localhost:4173
 ```
 
-性能检查范围、修复与采样结果见 [性能检查与修复](docs/性能检查与修复.md)。
+本轮代码评审和验证范围见 [AI 与主要功能评审](docs/AI与主要功能评审.md)。性能检查范围、修复与采样结果见 [性能检查与修复](docs/性能检查与修复.md)。
 
 浏览器测试使用本机 Google Chrome。`dist/` 可部署到稳定的 HTTPS 来源，所有静态资源需要保留；Hash 路由不需要后端页面路由。默认部署到站点根路径，子目录部署时在构建前设置 `VITE_BASE_PATH`（含前后 `/`，例如 `/cookPilot/`）；页面资源与 PWA 都使用该路径。正式部署中不存在本地 Key 初始化接口，发布产物不包含开发配置。
 
@@ -88,7 +90,7 @@ npm run preview          # http://localhost:4173/cookPilot/
 
 菜谱版本是不可变快照，制作记录单独引用版本；再次制作不会重新生成。生成任务幂等，事务内二次查重；取消任务不能再提交结果。保存失败会保留当前生成结果或编辑草稿，可重试。
 
-Key 与业务实体分表保存，仅在请求时读取；不进入提示词、普通日志、JSON 导出或静态包。浏览器存储不等于系统密钥库。当前没有账户和跨设备同步，浏览器清理数据可能导致丢失，请定期导出。JSON 导出尚不提供导入界面。
+Key 与业务实体分表保存，仅在编辑或请求时读取。更换接口的协议、主机或端口后，须为新服务重新填写所需的 Key。Key 不进入提示词、普通日志、JSON 导出或静态包。浏览器存储不等于系统密钥库。当前没有账户和跨设备同步，浏览器清理数据可能导致丢失，请定期导出。JSON 导出尚不提供导入界面。
 
 旧 Demo 迁移只适用于同一来源能读取到 `cookpilot.demo.v1` 的情况。先原样备份至 `cookpilot.legacy.backup`，失败保留原文并回滚，不重置为示例数据；明确清空时连同旧备份与凭据一起清除。文件方式打开的 Demo、不同端口和不同域名之间不能自动迁移。
 
