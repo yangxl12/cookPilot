@@ -1,4 +1,4 @@
-# CookPilot
+# <img src="public/favicon.svg" alt="" width="34" height="34" align="center"> CookPilot
 
 手机端 AI 烹饪助手，React + TypeScript + Vite，数据保存在浏览器 IndexedDB。根目录是正式应用；`demo.html` 与 `archive/demo/` 保留为原型参考。
 

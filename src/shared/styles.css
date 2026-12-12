@@ -347,7 +347,7 @@ svg {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: var(--brand);
+  color: var(--ink);
   font-size: 19px;
   letter-spacing: -0.7px;
   font-weight: 650;
@@ -2204,9 +2204,6 @@ html[data-scrolled='true'] {
 .root-header h1,
 .process-header h1 {
   color: var(--ink);
-}
-.brand {
-  color: var(--brand-deep);
 }
 .model-pill {
   background-color: var(--glass-1);
