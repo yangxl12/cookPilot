@@ -36,8 +36,14 @@ export function WindowList<T extends { id: string }>({
         const element = host.current;
         if (!element) return;
         const top = -element.getBoundingClientRect().top;
+        // Locate the first visible row without scanning every earlier item on each scroll.
         let first = 0;
-        while (first < items.length && offsets[first + 1] < Math.max(0, top)) first++;
+        let high = items.length;
+        while (first < high) {
+          const mid = Math.floor((first + high) / 2);
+          if (offsets[mid + 1] < top) first = mid + 1;
+          else high = mid;
+        }
         let last = first;
         while (last < items.length && offsets[last] < top + window.innerHeight) last++;
         const start = Math.max(0, first - 4);
@@ -79,7 +85,7 @@ export function WindowList<T extends { id: string }>({
       : undefined;
   const start = Math.min(range.start, Math.max(0, items.length - 1));
   const end = Math.min(items.length, Math.max(start + 24, range.end));
-  const focused = items.findIndex((item) => item.id === focusId);
+  const focused = focusId === undefined ? -1 : items.findIndex((item) => item.id === focusId);
   useLayoutEffect(() => {
     if (!pendingFocus.current || !host.current) return;
     const element = [...host.current.querySelectorAll<HTMLElement>('[data-row-id]')].find(
@@ -88,12 +94,12 @@ export function WindowList<T extends { id: string }>({
     element?.querySelector<HTMLElement>('button, a, input, [tabindex="0"]')?.focus();
     pendingFocus.current = undefined;
   }, [range]);
-  const row = (item: T) => (
+  const row = (item: T, index: number) => (
     <div
       key={item.id}
       data-row-id={item.id}
       role="listitem"
-      aria-posinset={items.indexOf(item) + 1}
+      aria-posinset={index + 1}
       aria-setsize={items.length}
       style={{ display: 'flow-root' }}
     >
@@ -131,17 +137,17 @@ export function WindowList<T extends { id: string }>({
       {focused >= 0 && focused < start ? (
         <>
           {gap(0, focused)}
-          {row(items[focused])}
+          {row(items[focused], focused)}
           {gap(focused + 1, start)}
         </>
       ) : (
         gap(0, start)
       )}
-      {items.slice(start, end).map(row)}
+      {items.slice(start, end).map((item, i) => row(item, start + i))}
       {focused >= end ? (
         <>
           {gap(end, focused)}
-          {row(items[focused])}
+          {row(items[focused], focused)}
           {gap(focused + 1, items.length)}
         </>
       ) : (

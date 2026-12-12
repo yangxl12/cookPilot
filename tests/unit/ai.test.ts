@@ -270,8 +270,11 @@ it('制作问答只把强相关参考写进提示词，并禁止据此改菜谱'
     ],
   );
   const system = JSON.parse(fetcher.mock.calls[0][1].body).messages[0].content;
-  expect(system).toContain('网络参考');
-  expect(system).toContain('金标生抽氨基酸态氮更高');
+  const question = JSON.parse(fetcher.mock.calls[0][1].body).messages.at(-1).content;
+  expect(question).toContain('网络参考');
+  expect(question).toContain('金标生抽氨基酸态氮更高');
+  expect(system).not.toContain('金标生抽氨基酸态氮更高');
+  expect(question).not.toContain('a.example/1');
   expect(system).toContain('不得据此修改当前菜谱');
   expect(system).not.toContain('a.example/1');
   expect(system).not.toContain(model.key);
@@ -532,4 +535,108 @@ it('截断后完整重试并扩大输出预算，认证等错误不走这条路�
   expect(repaired.messages.filter(({ role }: { role: string }) => role === 'assistant')).toEqual(
     [],
   );
+});
+
+it('拒答不按空 JSON 重试，也不回显上游说明', async () => {
+  const fetcher = vi.fn().mockResolvedValue(
+    Response.json({
+      choices: [{ finish_reason: 'stop', message: { content: '', refusal: model.key } }],
+    }),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  await expect(
+    recommend(model, [], defaultPreferences(), [], new AbortController().signal),
+  ).rejects.toThrow('内容审核');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('标题仅由官方 Flash 提供，缺少标题或空白标题不覆盖原值', async () => {
+  const onTitle = vi.fn();
+  const fetcher = vi
+    .fn()
+    .mockImplementation(async () =>
+      Response.json({ choices: [{ message: { title: '   ', content: 'ok' } }] }),
+    );
+  vi.stubGlobal('fetch', fetcher);
+  for (const snapshot of [
+    model,
+    { ...model, model: 'deepseek-v4-pro' },
+    { ...model, url: 'https://example.com' },
+  ])
+    await chat(snapshot, [], { onTitle });
+  expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).title)).toEqual([
+    { enabled: true },
+    undefined,
+    undefined,
+  ]);
+  expect(onTitle).not.toHaveBeenCalled();
+});
+
+it('长历史回答不阻断追问，按截止时间提供剩余秒数，计时变化不影响菜谱前缀', async () => {
+  const fetcher = vi.fn().mockImplementation(async () => answer());
+  vi.stubGlobal('fetch', fetcher);
+  const timer = {
+    id: 't',
+    sessionId: 's',
+    targetType: 'custom' as const,
+    targetId: 't',
+    name: '焖煮',
+    total: 120,
+    remaining: 120,
+    deadline: Date.now() + 15000,
+    status: 'running' as const,
+    notified: false,
+    createdAt: 0,
+  };
+  const messages = [
+    { id: 'm', sessionId: 's', createdAt: 0, role: 'assistant' as const, text: '长'.repeat(7000) },
+  ];
+  for (const deadline of [timer.deadline, 0])
+    await askCooking(
+      model,
+      '还要多长时间？',
+      { ...askContext, messages, timers: [{ ...timer, deadline }] },
+      new AbortController().signal,
+    );
+  const [first, second] = fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).messages);
+  expect(first.slice(0, 2)).toEqual(second.slice(0, 2));
+  expect(first).toHaveLength(3);
+  expect(JSON.parse(first.at(-1).content).计时[0].remainingSeconds).toBe(15);
+  expect(JSON.parse(second.at(-1).content).计时[0]).toEqual({
+    name: '焖煮',
+    remainingSeconds: 0,
+    status: 'done',
+  });
+});
+
+it('即使模型同时返回改动，联网资料与未回答的进度问题也不能生成可提交提案', async () => {
+  for (const web of [true, false]) {
+    const proposal = {
+      explanation: '少盐',
+      ingredients: [{ ...contentExample.ingredients[3], quantity: 1 }],
+    };
+    const confirmations = web
+      ? []
+      : [{ targetType: 'prep', targetId: 'cut', question: '打蛋了吗？' }];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(result(JSON.stringify({ text: '建议', proposal, confirmations }))),
+    );
+    const reply = await askCooking(
+      model,
+      '调整盐量',
+      { ...askContext, session: { ...session, progressKnown: true } },
+      new AbortController().signal,
+      web ? [{ title: '参考', url: 'https://example.com', summary: '内容', score: 2 }] : [],
+    );
+    expect(reply.proposal).toBeNull();
+    expect(reply.text).toContain('进度');
+  }
+});
+
+it('问答结构错误给出简短提示', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(result('{"text":"  "}')));
+  await expect(
+    askCooking(model, '怎么做', askContext, new AbortController().signal),
+  ).rejects.toThrow('问答格式不完整');
 });

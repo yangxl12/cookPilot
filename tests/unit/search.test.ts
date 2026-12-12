@@ -161,3 +161,16 @@ it('过滤无法引用的网页、重复摘要与未评级结果', async () => {
   const references = await search(model, '品牌说明', { minScore: 1.5, requireScore: true });
   expect(references.map(({ url }) => url)).toEqual(['https://a.example/label']);
 });
+
+it('Search API 同时保留菜名与原问题，按 Unicode 字符截取并限制条数', async () => {
+  const fetcher = vi.fn().mockResolvedValue(payload([]));
+  vi.stubGlobal('fetch', fetcher);
+  const originalQuestion = '🍅'.repeat(130);
+  await search(model, '炒蛋 ' + originalQuestion, { originalQuestion, count: 100 });
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
+    query: '炒蛋 ' + '🍅'.repeat(125),
+    ori_question: '🍅'.repeat(128),
+    count: 50,
+    need_content: false,
+  });
+});

@@ -67,3 +67,15 @@ it('禁止保存官方停用模型，第三方同名配置仍可保存', async (
   await saveModel({ ...flash, url: 'https://example.com/v1', model: 'deepseek-chat' }, 'key');
   expect(await db.models.count()).toBe(1);
 });
+
+it('另一页修改服务后，旧页面不能用原地址读取新密钥', async () => {
+  const { readModelKey, createTask } = await import('../../src/storage/repository');
+  const snapshot = { ...flash, key: 'not-for-storage' };
+  await saveModel(snapshot, 'old-key');
+  expect(await readModelKey(flash)).toBe('old-key');
+  expect(await db.models.get(flash.id)).not.toHaveProperty('key');
+  const task = await createTask('recommend', 'conversation', snapshot);
+  expect((await db.tasks.get(task.id))?.model).not.toHaveProperty('key');
+  await saveModel({ ...flash, url: 'https://example.com' }, 'new-key');
+  await expect(readModelKey(flash)).rejects.toThrow('配置已改变');
+});

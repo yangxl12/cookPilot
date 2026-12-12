@@ -133,7 +133,8 @@ it('输入预算保留早期过敏、用量和最新重复修改，过大约束�
       new AbortController().signal,
     );
     const input = JSON.parse(fetcher.mock.calls[0][1].body).messages;
-    expect(input[0].content).toContain('花生过敏');
+    expect(input[0].content).not.toContain('花生过敏');
+    expect(input[1].content).toContain('花生过敏');
     expect(JSON.stringify(input).length).toBeLessThan(INPUT_CHAR_BUDGET);
     expect(JSON.stringify(input)).not.toContain('已有菜999');
   } finally {

@@ -11,8 +11,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../../app/context';
-import { db, setSetting } from '../../storage/db';
-import { clearData, deleteModel, saveModel } from '../../storage/repository';
+import { setSetting } from '../../storage/db';
+import { clearData, deleteModel, readModelKey, saveModel } from '../../storage/repository';
 import { testConnection } from '../../services/ai/client';
 import { DEEPSEEK_MODELS, DEEPSEEK_URL, isDeepSeek } from '../../services/ai/providers';
 import { uid, type ModelConfig } from '../../domain/schema';
@@ -20,6 +20,14 @@ import { Sheet } from '../../shared/Sheet';
 import { PageHeader } from '../../shared/PageHeader';
 import { AppVersion } from './AppVersion';
 import { ActionButton } from '../../shared/ActionButton';
+
+function serviceOrigin(url: string) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
 
 function ModelEditor({ initial, onClose }: { initial?: ModelConfig; onClose: () => void }) {
   const app = useApp();
@@ -30,7 +38,10 @@ function ModelEditor({ initial, onClose }: { initial?: ModelConfig; onClose: () 
       url: DEEPSEEK_URL,
     },
   );
-  const [key, setKey] = useState('');
+  const [credential, setCredential] = useState({ origin: '', key: '' });
+  // Bind both stored and newly entered keys to the service the user entered them for.
+  const origin = serviceOrigin(draft.url);
+  const key = origin && origin === credential.origin ? credential.key : '';
   const [visible, setVisible] = useState(false);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState('');
@@ -40,11 +51,10 @@ function ModelEditor({ initial, onClose }: { initial?: ModelConfig; onClose: () 
   useEffect(() => {
     let active = true;
     if (initial)
-      void db.credentials
-        .get(initial.id)
+      void readModelKey(initial)
         .then((value) => {
           if (active) {
-            setKey(value?.key ?? '');
+            setCredential({ origin: serviceOrigin(initial.url), key: value });
             setLoaded(true);
           }
         })
@@ -54,9 +64,15 @@ function ModelEditor({ initial, onClose }: { initial?: ModelConfig; onClose: () 
       controller.current?.abort();
     };
   }, [initial, app.notify]);
+  const invalidateTest = () => {
+    controller.current?.abort();
+    controller.current = null;
+    setTesting(false);
+    setResult('');
+  };
   const change = (field: keyof ModelConfig, value: string) => {
     setDraft({ ...draft, [field]: value });
-    setResult('');
+    invalidateTest();
   };
   return (
     <Sheet title={initial ? '编辑模型' : '添加模型'} onClose={onClose}>
@@ -86,7 +102,7 @@ function ModelEditor({ initial, onClose }: { initial?: ModelConfig; onClose: () 
               const preset = DEEPSEEK_MODELS.find((m) => m.model === e.target.value);
               if (preset) {
                 setDraft({ ...draft, ...preset, url: DEEPSEEK_URL });
-                setResult('');
+                invalidateTest();
               } else change('model', '');
             }}
           >
@@ -127,11 +143,11 @@ function ModelEditor({ initial, onClose }: { initial?: ModelConfig; onClose: () 
               type={visible ? 'text' : 'password'}
               autoComplete="off"
               spellCheck={false}
-              disabled={!loaded}
+              disabled={!loaded || !origin}
               value={key}
               onChange={(e) => {
-                setKey(e.target.value);
-                setResult('');
+                setCredential({ origin, key: e.target.value });
+                invalidateTest();
               }}
             />
             <button
@@ -154,6 +170,11 @@ function ModelEditor({ initial, onClose }: { initial?: ModelConfig; onClose: () 
             onChange={(e) => change('model', e.target.value)}
           />
         </label>
+        {credential.key && origin && origin !== credential.origin && (
+          <p className="warning" role="status">
+            接口服务已更改，原 Key 不会发送。如需认证，请重新填写。
+          </p>
+        )}
         <p className="small muted">
           Key 保存在此浏览器，请求直接发送至配置的模型服务。导出数据不包含 Key。
         </p>
@@ -164,13 +185,19 @@ function ModelEditor({ initial, onClose }: { initial?: ModelConfig; onClose: () 
           onClick={() => {
             setTesting(true);
             setResult('');
-            controller.current = new AbortController();
-            void testConnection({ ...draft, key }, controller.current.signal)
-              .then((answer) => setResult(`连接成功 · ${answer}`))
-              .catch((error) => {
-                if (error.name !== 'AbortError') setResult(error.message);
+            const test = new AbortController();
+            controller.current = test;
+            void testConnection({ ...draft, key: key.trim() }, test.signal)
+              .then((answer) => {
+                if (controller.current === test) setResult(`连接成功 · ${answer}`);
               })
-              .finally(() => setTesting(false));
+              .catch((error) => {
+                if (controller.current === test && error.name !== 'AbortError')
+                  setResult(error.message);
+              })
+              .finally(() => {
+                if (controller.current === test) setTesting(false);
+              });
           }}
         >
           {testing ? (

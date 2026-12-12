@@ -29,6 +29,7 @@ import {
   applyPatch,
   restrictionConflict,
   matchesRecipeRequest,
+  mergeAvoidances,
   validateRequestedAmounts,
   timerRemaining,
 } from '../domain/rules';
@@ -99,9 +100,9 @@ export async function reuseRecipe(
     async () => {
       const existing = await findExisting(name);
       if (!existing) return;
-      if (!matchesRecipeRequest(existing.version.content, preferences, requirements)) return;
       const conflict = restrictionConflict(existing.version.content, preferences);
       if (conflict) throw new Error(conflict);
+      if (!matchesRecipeRequest(existing.version.content, preferences, requirements)) return;
       const session = existing.session ?? newSession(existing.recipe.id, existing.version.id);
       await db.sessions.put({ ...session, currentCard: 0 });
       return { ...session, currentCard: 0 };
@@ -133,11 +134,9 @@ export async function commitGeneration(
         throw new Error('生成任务已取消或中断，结果未保存');
       const existing = await findExisting(candidate.name);
       let session: CookingSession;
-      if (
-        existing &&
-        matchesRecipeRequest(existing.version.content, preferences, requirements) &&
-        !restrictionConflict(existing.version.content, preferences)
-      ) {
+      const conflict = existing && restrictionConflict(existing.version.content, preferences);
+      if (conflict) throw new Error(conflict);
+      if (existing && matchesRecipeRequest(existing.version.content, preferences, requirements)) {
         session = existing.session ?? newSession(existing.recipe.id, existing.version.id);
         await db.sessions.put(session);
       } else {
@@ -210,11 +209,17 @@ export async function openBuiltin(
   );
 }
 export async function cookAgain(id: string): Promise<CookingSession> {
-  return db.transaction('rw', [db.sessions, db.recipes], async () => {
+  return db.transaction('rw', [db.sessions, db.recipes, db.versions, db.settings], async () => {
     const previous = await db.sessions.get(id);
     if (!previous) throw new Error('原制作记录不存在');
     const source = previous.source ?? (await db.recipes.get(previous.recipeId))?.source;
-    if (!source) throw new Error('原菜谱不存在');
+    const version = await db.versions.get(previous.versionId);
+    if (!source || !version) throw new Error('原菜谱不存在');
+    const conflict = restrictionConflict(
+      version.content,
+      await setting('preferences', defaultPreferences()),
+    );
+    if (conflict) throw new Error(conflict);
     const session = newSession(previous.recipeId, previous.versionId, source);
     await db.sessions.add(session);
     return session;
@@ -281,6 +286,8 @@ export async function saveProposal(messageId: string): Promise<void> {
       const previous = await db.versions.get(session.versionId);
       const recipe = await db.recipes.get(session.recipeId);
       if (!previous || !recipe) throw new Error('菜谱不存在');
+      if (message.answer.confirmations.length || message.answer.sources?.length)
+        throw new Error('请单独确认进度后重新请求调整');
       if (!session.progressKnown) throw new Error('请先在问答中确认实际执行状态，再应用调整');
       const content = applyPatch(
         previous.content,
@@ -291,13 +298,12 @@ export async function saveProposal(messageId: string): Promise<void> {
       const currentPreferences = await setting('preferences', defaultPreferences());
       const preferences = {
         ...currentPreferences,
-        avoidances: [
+        avoidances: mergeAvoidances(
           previous.preferences?.avoidances,
           currentPreferences.avoidances,
           message.proposalAvoidances,
-        ]
-          .filter(Boolean)
-          .join('、'),
+          session.questionAvoidances,
+        ),
       };
       const conflict = restrictionConflict(content, preferences);
       if (conflict) throw new Error(conflict);
@@ -348,7 +354,7 @@ export async function startTimer(
   name: string,
   seconds: number,
 ): Promise<string> {
-  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 604800)
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 604800)
     throw new Error('计时范围为 1 秒到 7 天');
   return db.transaction('rw', [db.timers, db.sessions], async () => {
     if (!(await db.sessions.get(sessionId))) throw new Error('制作记录不存在');
@@ -439,6 +445,16 @@ export async function pruneTasks(time = Date.now()) {
     });
   }
 }
+// Read the URL and credential in one snapshot. Another tab may have edited the
+// model since the UI rendered. Never pair the old URL with the new key.
+export function readModelKey(expected: ModelConfig): Promise<string> {
+  return db.transaction('r', [db.models, db.credentials], async () => {
+    const model = await db.models.get(expected.id);
+    if (!model || model.url !== expected.url || model.model !== expected.model)
+      throw new Error('模型配置已改变，请重新选择');
+    return (await db.credentials.get(expected.id))?.key ?? '';
+  });
+}
 export async function saveModel(config: ModelConfig, key: string): Promise<void> {
   if (isRetiredDeepSeek(config)) throw new Error(retiredModelMessage);
   config = normalizeModelConfig(config);
@@ -456,7 +472,7 @@ export async function saveModel(config: ModelConfig, key: string): Promise<void>
     throw new Error('远程接口地址须使用 HTTPS');
   await db.transaction('rw', [db.models, db.credentials, db.settings], async () => {
     await db.models.put({
-      ...config,
+      id: config.id,
       name: config.name.trim(),
       model: config.model.trim(),
       url: config.url.trim().replace(/\/$/, ''),
@@ -467,6 +483,7 @@ export async function saveModel(config: ModelConfig, key: string): Promise<void>
 }
 export async function deleteModel(id: string) {
   await db.transaction('rw', [db.models, db.credentials, db.settings], async () => {
+    await setSetting('localBootstrapDisabled', true);
     await db.models.delete(id);
     await db.credentials.delete(id);
     if ((await setting('activeModelId', '')) === id)
@@ -483,6 +500,7 @@ export async function clearData(): Promise<void> {
     for (const table of db.tables) await table.clear();
     await setSetting('localBootstrapDisabled', true);
   });
+  localStorage.removeItem('cookpilot-question-search');
   localStorage.removeItem('cookpilot-current');
   localStorage.removeItem('cookpilot.demo.v1');
   localStorage.removeItem('cookpilot.legacy.backup');
@@ -589,11 +607,20 @@ async function bootstrapLocalModel(): Promise<void> {
     });
     if (response.ok) {
       const config = await response.json();
-      await saveModel(
-        { id: uid(), name: config.name, url: config.url, model: config.model },
-        config.key,
-      );
-      await setSetting('localBootstrapCompleted', true);
+      // Manual setup or a clear can finish while the configuration is in flight.
+      await db.transaction('rw', [db.models, db.credentials, db.settings], async () => {
+        if (
+          (await db.models.count()) ||
+          (await setting('localBootstrapDisabled', false)) ||
+          (await setting('localBootstrapCompleted', false))
+        )
+          return;
+        await saveModel(
+          { id: uid(), name: config.name, url: config.url, model: config.model },
+          config.key,
+        );
+        await setSetting('localBootstrapCompleted', true);
+      });
     }
   } catch {
     /* Optional private developer configuration. UI remains usable without it. */
@@ -625,7 +652,7 @@ export async function createTask(
     id: uid(),
     kind,
     contextId,
-    model: { ...model },
+    model: { id: model.id, name: model.name, model: model.model, url: model.url },
     status: 'pending',
     createdAt: Date.now(),
     owner: pageOwner,

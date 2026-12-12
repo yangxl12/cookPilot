@@ -415,3 +415,32 @@ describe('模型内容与本地资料', () => {
     }
   });
 });
+
+it('再次制作和复用都检查最新过敏限制，用量差异不能绕过检查', async () => {
+  const { session } = await create();
+  const current = effectivePreferences(prefs, '我家孩子对鸡蛋严重过敏');
+  await setSetting('preferences', current);
+  await expect(cookAgain(session.id)).rejects.toThrow('忌口冲突');
+  await expect(reuseRecipe('番茄炒蛋', current, '番茄200g')).rejects.toThrow('忌口冲突');
+  expect(await db.sessions.count()).toBe(1);
+});
+it('不接受删除动作依赖或没有变化的提案', () => {
+  const session = newSession('r', 'v');
+  const patch = {
+    steps: [contentExample.steps[1]],
+    ingredients: [],
+    prep: [],
+    explanation: '调整',
+  };
+  expect(() => applyPatch(contentExample, patch, session)).toThrow('没有变更');
+  const steps = [{ ...patch.steps[0], dependsOn: [] }];
+  expect(() => applyPatch(contentExample, { ...patch, steps }, session)).toThrow('步骤依赖');
+});
+it('保留中文单位限制并识别改为的最新数值', async () => {
+  const { summarizeRequirements } = await import('../../src/services/ai/contextBudget');
+  const text = '番茄半公斤；鸡蛋三枚；蒜两瓣；葱两根';
+  expect(summarizeRequirements('', text)).toEqual(text.replaceAll('；', '\n'));
+  expect(() => validateRequestedAmounts(contentExample, '番茄400克，番茄改为300克')).toThrow(
+    '300克',
+  );
+});

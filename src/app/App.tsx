@@ -3,7 +3,14 @@ import { LoaderCircle } from 'lucide-react';
 import { Context, type AppContext, type Route, type Work } from './context';
 import { notify, ToastHost } from './toast';
 import { db, setSetting } from '../storage/db';
-import { cancelTask, createTask, initialize, pageOwner, pruneHistory } from '../storage/repository';
+import {
+  cancelTask,
+  createTask,
+  initialize,
+  pageOwner,
+  pruneHistory,
+  readModelKey,
+} from '../storage/repository';
 import type { Task } from '../domain/schema';
 import { Home } from '../features/home/Home';
 import { Drawer } from '../features/home/Drawer';
@@ -130,10 +137,10 @@ export function App() {
           setSheet(null);
           throw new Error('请先在我的厨房添加模型配置');
         }
-        const credential = await db.credentials.get(selected.id);
+        const key = await readModelKey(selected);
         if (active.current !== request) return;
         request.controller.signal.throwIfAborted();
-        const model = { ...selected, key: credential?.key ?? '' };
+        const model = { ...selected, key };
         const task: Task = await createTask(kind, contextId, selected, candidate);
         request.taskId = task.id;
         if (active.current !== request) {
@@ -151,6 +158,8 @@ export function App() {
           valid: () => active.current === request && !request.controller.signal.aborted,
         };
         await operation(context);
+        if (request.controller.signal.reason instanceof TaskTimeoutError)
+          throw request.controller.signal.reason;
       } catch (error) {
         if (request.taskId)
           await db.tasks

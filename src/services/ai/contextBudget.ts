@@ -5,7 +5,7 @@ import type { ChatMessage } from './client';
 export const INPUT_CHAR_BUDGET = 48000;
 export const REQUIREMENT_CHAR_BUDGET = 6000;
 const critical =
-  /\d|[零一二两三四五六七八九十百半]+\s*(克|斤|两|(?:大|小)?勺|茶匙|汤匙|个|枚|瓣|毫升|升)|过敏|忌|不吃|不要|不能|不放|不加|少盐|少油|清淡|素食|纯素|只吃|避免|禁|只(?:能)?用|只有|仅用|锅|烤箱|电饭煲|微波|改成|换成|必须|做法|火候|份|人吃|多大|凉拌|清蒸|炖|腌/;
+  /\d|[零一二两三四五六七八九十百半]+\s*(?:千克|公斤|克|斤|两|(?:大|小)?勺|茶匙|汤匙|个|枚|根|片|只|条|颗|块|瓣|毫升|公升|升|kg|ml|g|l)|过敏|忌|不吃|不要|不能|不放|不加|少盐|少油|清淡|素食|纯素|只吃|避免|禁|只(?:能)?用|只有|仅用|锅|烤箱|电饭煲|微波|改成|换成|必须|做法|火候|份|人吃|多大|凉拌|清蒸|炖|腌/i;
 
 export function summarizeRequirements(previous: string, text: string): string {
   const clauses = text
@@ -28,7 +28,8 @@ export function recentContext(history: ChatMessage[], budget = 8000): ChatMessag
   let remaining = budget;
   for (const message of history.slice(-20).reverse()) {
     if (message.content.length > remaining) {
-      if (!result.length) throw new Error('最新消息过长，请简化后重试；明确要求未被截断');
+      if (!result.length && message.role === 'user')
+        throw new Error('最新消息过长，请简化后重试；明确要求未被截断');
       break;
     }
     result.unshift(message);

@@ -39,7 +39,13 @@ export function endpoint(base: string): string {
 export async function chat(
   snapshot: ModelSnapshot,
   messages: ChatMessage[],
-  options: { signal?: AbortSignal; json?: boolean; maxTokens?: number; timeoutMs?: number } = {},
+  options: {
+    signal?: AbortSignal;
+    json?: boolean;
+    maxTokens?: number;
+    timeoutMs?: number;
+    onTitle?: (title: string) => void;
+  } = {},
 ): Promise<string> {
   const inputChars = checkInputBudget(messages);
   options.signal?.throwIfAborted();
@@ -82,7 +88,11 @@ export async function chat(
     };
     if (options.json) body.response_format = { type: 'json_object' };
     // DeepSeek defaults to thinking; disable it to keep interactive requests small.
-    if (isDeepSeek(snapshot.url)) body.thinking = { type: 'disabled' };
+    if (isDeepSeek(snapshot.url)) {
+      body.thinking = { type: 'disabled' };
+      // https://api-docs.deepseek.com/zh-cn/guides/conversation_title/
+      if (options.onTitle && body.model === 'deepseek-flash') body.title = { enabled: true };
+    }
     const requestBody = JSON.stringify(body);
     const send = () =>
       fetch(endpoint(snapshot.url), {
@@ -140,6 +150,10 @@ export async function chat(
     controller.signal.throwIfAborted();
     usage = result?.usage;
     const choice = result?.choices?.[0];
+    if (choice?.message?.refusal || choice?.finish_reason === 'content_filter')
+      throw new ModelError('模型因内容审核未完整生成回复，请调整问题');
+    if (choice?.finish_reason === 'insufficient_system_resource')
+      throw new ModelError('模型服务资源不足，未完整生成回复，请稍后重试');
     if (choice?.finish_reason === 'length')
       throw new ModelOutputError('length', '模型输出被截断，未保存。请重试或简化要求');
     if (choice?.finish_reason && choice.finish_reason !== 'stop')
@@ -147,6 +161,14 @@ export async function chat(
     const content = choice?.message?.content;
     if (typeof content !== 'string' || !content.trim())
       throw new ModelOutputError('empty', '模型返回空内容，请重试');
+    const title = choice?.message?.title;
+    if (
+      body.title &&
+      typeof title === 'string' &&
+      title.trim() &&
+      (!snapshot.key || !title.includes(snapshot.key))
+    )
+      options.onTitle?.(Array.from(title.trim().replace(/\s+/g, ' ')).slice(0, 28).join(''));
     outcome = 'success';
     return content.trim();
   } catch (error) {
@@ -171,6 +193,7 @@ export async function chat(
       promptTokens: tokenCount(usage?.prompt_tokens),
       completionTokens: tokenCount(usage?.completion_tokens),
       cachedTokens: tokenCount(usage?.prompt_cache_hit_tokens),
+      uncachedTokens: tokenCount(usage?.prompt_cache_miss_tokens),
     });
     clearTimeout(handle);
     options.signal?.removeEventListener('abort', abort);

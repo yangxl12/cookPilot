@@ -7,6 +7,7 @@ export type AiMetric = {
   promptTokens?: number;
   completionTokens?: number;
   cachedTokens?: number;
+  uncachedTokens?: number;
 };
 
 // Bounded, local diagnostics; no prompts, responses, URLs or credentials.

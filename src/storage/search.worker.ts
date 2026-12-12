@@ -1,4 +1,4 @@
-import { liveQuery, type Table } from 'dexie';
+import { liveQuery, type Table, type IndexableType } from 'dexie';
 import { db } from './db';
 import { prepareSearchIndex, type StoredSearchResult } from './searchIndex';
 
@@ -17,10 +17,7 @@ let catalog: (Omit<StoredSearchResult, 'source'> & { source: 'catalog' })[] = []
 
 // Each 32-key subscription reloads only its affected block. Additions/deletions
 // rebuild that table's key subscriptions; unrelated version/message bodies stay cached.
-function observe(
-  table: Table<Row>,
-  keysQuery = () => table.toCollection().primaryKeys(),
-): Promise<void> {
+function observe(table: Table<Row>, keysQuery?: () => Promise<IndexableType[]>): Promise<void> {
   return new Promise((resolve, reject) => {
     const fail = (error: unknown) => {
       reject(error);
@@ -28,7 +25,7 @@ function observe(
     };
     let blocks: { unsubscribe(): void }[] = [];
     let previousKeys: string | undefined;
-    liveQuery(keysQuery).subscribe({
+    liveQuery(keysQuery ?? (() => table.toCollection().primaryKeys())).subscribe({
       next: (keys) => {
         const encoded = JSON.stringify(keys);
         if (previousKeys === encoded) return;
@@ -40,13 +37,22 @@ function observe(
         let remaining = Math.ceil(keys.length / 32);
         if (!remaining) {
           resolve();
-          schedule();
+          invalidate();
         }
         for (let i = 0; i < keys.length; i += 32) {
           const ids = keys.slice(i, i + 32);
           let first = true;
           blocks.push(
-            liveQuery(() => table.bulkGet(ids)).subscribe({
+            // Full-table keys are contiguous and ordered. One range read replaces 32 individual gets.
+            // The version subset is sparse and must exclude unreferenced snapshots.
+            liveQuery(() =>
+              keysQuery
+                ? table.bulkGet(ids)
+                : table
+                    .where(':id')
+                    .between(ids[0], ids[ids.length - 1], true, true)
+                    .toArray(),
+            ).subscribe({
               next: (values) => {
                 for (const id of ids) rows.delete(String(id));
                 for (const value of values) if (value) rows.set(value.id, value);
@@ -54,7 +60,7 @@ function observe(
                   first = false;
                   if (--remaining === 0) resolve();
                 }
-                schedule();
+                invalidate();
               },
               error: fail,
             }),
@@ -64,6 +70,13 @@ function observe(
       error: fail,
     });
   });
+}
+
+// Materialize joins and sort only when observed rows change, not for each keystroke.
+let indexedRows: ReturnType<typeof buildRows> | undefined;
+function invalidate() {
+  indexedRows = undefined;
+  schedule();
 }
 
 function schedule() {
@@ -79,9 +92,7 @@ function snippet(parts: { body: string; searchText: string }[]) {
   return `${start ? '…' : ''}${body.slice(start, start + 110)}${body.length > start + 110 ? '…' : ''}`;
 }
 
-async function search() {
-  const current = query;
-  if (!current.terms.length) return;
+function buildRows() {
   const get = (name: string) => data.get(name) ?? new Map<string, any>();
   const changes = new Map<string, string[]>();
   for (const summary of get('versionSummaries').values()) {
@@ -101,7 +112,7 @@ async function search() {
     parts.push(message);
     conversations.set(message.conversationId, parts);
   }
-  const rows: StoredSearchResult[] = [];
+  const rows: (StoredSearchResult & { lastSentAt?: number })[] = [];
   for (const session of [...get('sessions').values()].sort(
     (a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id),
   )) {
@@ -122,11 +133,11 @@ async function search() {
   for (const conversation of [...get('conversationSearch').values()].sort(
     (a, b) => b.lastSentAt - a.lastSentAt || b.id.localeCompare(a.id),
   )) {
-    if (conversation.lastSentAt < Date.now() - 30 * 86400000) continue;
     rows.push({
       id: conversation.id,
       title: conversation.title,
       source: 'conversations',
+      lastSentAt: conversation.lastSentAt,
       parts: [
         { body: conversation.title, searchText: conversation.title.toLowerCase() },
         conversation,
@@ -134,9 +145,18 @@ async function search() {
       ],
     });
   }
-  if (current !== query) return;
-  const matches = [...rows, ...catalog].filter((row) =>
-    current.terms.every((term) => row.parts.some((p) => p.searchText.includes(term))),
+  return [...rows, ...catalog];
+}
+
+function search() {
+  const current = query;
+  if (!current.terms.length) return;
+  indexedRows ??= buildRows();
+  const cutoff = Date.now() - 30 * 86400000;
+  const matches = indexedRows.filter(
+    (row) =>
+      (row.source !== 'conversations' || (row.lastSentAt ?? 0) >= cutoff) &&
+      current.terms.every((term) => row.parts.some((p) => p.searchText.includes(term))),
   );
   self.postMessage({
     revision: current.revision,
@@ -150,12 +170,9 @@ async function search() {
   });
 }
 
-self.onmessage = async ({ data: request }: MessageEvent<typeof query>) => {
+self.onmessage = ({ data: request }: MessageEvent<typeof query>) => {
   query = request;
-  if (initialized) {
-    schedule();
-    return;
-  }
+  schedule();
 };
 
 async function initialize() {
@@ -184,6 +201,6 @@ async function initialize() {
   // Clear/import operations may change readiness without changing a result key.
   liveQuery(() =>
     db.settings.bulkGet(['versionSearchReady-v4', 'conversationSearchReady-v4']),
-  ).subscribe(schedule);
+  ).subscribe(invalidate);
 }
 void initialize().catch(() => self.postMessage({ error: '搜索索引加载失败，请重新打开搜索' }));

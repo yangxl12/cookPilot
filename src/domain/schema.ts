@@ -59,7 +59,7 @@ export const ingredientSchema = z.object({
   id,
   name: text,
   quantity: z.number().positive().max(100000).nullable(),
-  unit: z.string().max(30),
+  unit: z.string().trim().max(30),
   amountText: z.string().max(150).default(''),
   group: groupSchema,
   note: z.string().max(500).default(''),
@@ -110,7 +110,7 @@ export const preferencesSchema = z.object({
 export type Preferences = z.infer<typeof preferencesSchema>;
 export const defaultPreferences = (): Preferences => ({ avoidances: '', taste: '', cookware: [] });
 export const candidateSchema = z.object({
-  name: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(100),
   aliases: z.array(z.string().max(100)).max(10).default([]),
   minutes: z.number().int().positive().max(2880),
   difficulty: difficultySchema,
@@ -119,7 +119,7 @@ export const candidateSchema = z.object({
 });
 export type Candidate = z.infer<typeof candidateSchema>;
 export const recommendationSchema = z.object({
-  text: z.string().min(1).max(6000),
+  text: z.string().trim().min(1).max(6000),
   candidates: z.array(candidateSchema).max(5),
 });
 export type Recommendation = z.infer<typeof recommendationSchema>;
@@ -133,7 +133,7 @@ export const proposalSchema = z.object({
 });
 export type ProposalPatch = z.infer<typeof proposalSchema>;
 export const answerSchema = z.object({
-  text: z.string().min(1).max(8000),
+  text: z.string().trim().min(1).max(8000),
   confirmations: z
     .array(z.object({ targetType: z.enum(['prep', 'step']), targetId: id, question: text }))
     .max(5)
@@ -180,6 +180,8 @@ export type CookingSession = {
   currentCard: number;
   execution: Execution[];
   progressKnown: boolean;
+  // Keep restrictions for this cooking session beyond the recent message window.
+  questionAvoidances?: string;
   revision: number;
   note: string;
   createdAt: number;
@@ -258,5 +260,19 @@ export type BuiltinRecipe = {
   contentVersion: number;
   content: Content;
 };
-export const uid = () => crypto.randomUUID();
+export function uid(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  // Local HTTP previews on a phone lack randomUUID, but support getRandomValues.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join('-');
+}
 export const now = () => Date.now();

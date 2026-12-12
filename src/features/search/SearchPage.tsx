@@ -193,6 +193,11 @@ export function SearchPage() {
           </form>
         </div>
 
+        {active && !loaded && (
+          <p className="search-empty" role="status">
+            正在搜索…
+          </p>
+        )}
         {active && loaded && <SearchResults matches={matches} terms={terms} onSelect={select} />}
       </main>
     </>

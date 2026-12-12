@@ -66,6 +66,7 @@ export async function search(
   options: {
     signal?: AbortSignal;
     count?: number;
+    originalQuestion?: string;
     timeoutMs?: number;
     /** Drop weak matches; unknown scores never filter. Rerank ≥ 1.5 is documented as good. */
     minScore?: number;
@@ -75,6 +76,8 @@ export async function search(
 ): Promise<Reference[]> {
   options.signal?.throwIfAborted();
   if (!canSearch(snapshot) || !query.trim()) return [];
+  const queryText = (value: string) => Array.from(value.trim()).slice(0, 128).join('');
+  const count = Math.min(50, Math.max(1, Math.trunc(options.count ?? 5) || 1));
   const started = performance.now();
   let success = false;
   const maxChars = options.maxChars ?? 600;
@@ -95,8 +98,11 @@ export async function search(
         Authorization: `Bearer ${snapshot.key}`,
       },
       body: JSON.stringify({
-        query: query.trim().slice(0, 128),
-        count: options.count ?? 5,
+        query: queryText(query),
+        ori_question: options.originalQuestion?.trim()
+          ? queryText(options.originalQuestion)
+          : undefined,
+        count,
         need_content: false,
       }),
       signal: controller.signal,
@@ -123,7 +129,7 @@ export async function search(
         seen.add(url);
         return [{ title: limit(item.title, 160) || new URL(url).hostname, url, summary, score }];
       })
-      .slice(0, options.count ?? 5);
+      .slice(0, count);
   } catch {
     if (options.signal?.aborted && options.signal.reason?.name === 'AbortError')
       throw new DOMException('请求已取消', 'AbortError');

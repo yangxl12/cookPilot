@@ -128,7 +128,12 @@ export function Home() {
       await db.transaction('rw', [db.tasks, ...messageTables, db.settings], async () => {
         if ((await db.tasks.get(task.id))?.status !== 'pending') return;
         await appendMessages(
-          { id, title: text.slice(0, 28), createdAt: Date.now(), lastSentAt: Date.now() },
+          {
+            id,
+            title: Array.from(text).slice(0, 28).join(''),
+            createdAt: Date.now(),
+            lastSentAt: Date.now(),
+          },
           [
             { id: uid(), role: 'user', text, createdAt: Date.now() },
             {
@@ -143,15 +148,17 @@ export function Home() {
         );
         await setSetting('activeConversationId', id);
       });
-      if (!valid()) return;
-      messagePage.latest();
-      clear();
       try {
-        const saved = await db.conversations.get(id);
-        const history = (await recentMessages(id))
+        signal.throwIfAborted();
+        if (!valid()) return;
+        messagePage.latest();
+        clear();
+        const [saved, recent] = await Promise.all([db.conversations.get(id), recentMessages(id)]);
+        const history = recent
           .filter((m) => !m.status || m.status === 'done')
           .map((m) => ({ role: m.role, content: m.text }));
         const restrictions = effectivePreferences(data.preferences, saved?.requirements ?? '');
+        let title: string | undefined;
         const result = await recommend(
           model,
           history,
@@ -159,11 +166,24 @@ export function Home() {
           [...recipesByName.values()].map((r) => r.name),
           signal,
           saved?.requirements ?? '',
+          saved?.questionCount === 1 && Array.from(text).length > 28
+            ? (value) => {
+                title = value;
+              }
+            : undefined,
         );
+        signal.throwIfAborted();
         if (!valid()) return;
         await db.transaction('rw', [db.tasks, ...messageTables], async () => {
           if ((await db.tasks.get(task.id))?.status !== 'pending') return;
-          if (!(await db.conversations.get(id))) return;
+          const current = await db.conversations.get(id);
+          if (!current) throw new Error('当前对话已过期');
+          signal.throwIfAborted();
+          if (title && current.questionCount === 1) {
+            await db.conversations.update(id, { title });
+            await db.conversationSummaries.update(id, { title });
+            await db.conversationSearch.update(id, { title });
+          }
           await updateMessage(assistantId, {
             text: result.text,
             candidates: result.candidates,
@@ -182,7 +202,7 @@ export function Home() {
     });
   };
   const select = async (candidate: Candidate) => {
-    if (!conversationReady || busy) return;
+    if (!conversationReady || busy || candidate.blocked) return;
     let conflict = false;
     const reused = await app.safe(async () => {
       try {
@@ -205,9 +225,9 @@ export function Home() {
       'generate',
       conversation?.id ?? '',
       async ({ task, model, signal, valid, stage }) => {
-        const { generate } = await import('../../services/ai/cooking');
         stage('正在核对做法…');
-        const [references, history] = await Promise.all([
+        const [{ generate }, references, history] = await Promise.all([
+          import('../../services/ai/cooking'),
           search(model, `${candidate.name} 做法 食材用量`, { signal, minScore: 1.5 }),
           recentMessages(conversation?.id ?? ''),
         ]);
@@ -340,9 +360,9 @@ export function Home() {
                       saved && matchesRecipeRequest(saved.content, preferences, requirements)
                         ? saved
                         : undefined;
-                    const conflict = version
-                      ? restrictionConflict(version.content, preferences)
-                      : candidate.blocked;
+                    const conflict =
+                      (saved && restrictionConflict(saved.content, preferences)) ||
+                      candidate.blocked;
                     return (
                       <article className="recommendation" key={`${message.id}-${index}`}>
                         <div className="recommendation-heading">

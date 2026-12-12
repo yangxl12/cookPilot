@@ -347,7 +347,7 @@ test('制作问答只按需联网，显示有效来源并保留开关', async ({
     }
     if (!(route.request().postDataJSON().messages?.[0]?.content ?? '').includes('当前制作问答'))
       return route.fallback();
-    prompts.push(route.request().postDataJSON().messages[0].content);
+    prompts.push(route.request().postDataJSON().messages.at(-1).content);
     await route.fulfill({
       json: {
         choices: [
@@ -696,4 +696,157 @@ test('最后一步可以直接完成并返回首页', async ({ page }) => {
   await page.getByRole('button', { name: '下一步：炒番茄与合炒', exact: true }).click();
   await page.getByRole('button', { name: '完成，返回首页' }).click();
   await expect(page.getByRole('textbox', { name: '描述做菜需求' })).toBeVisible();
+});
+
+test('长问题仅首次请求 Flash 标题，历史与搜索同步且不覆盖原问题', async ({ page }) => {
+  const flags: unknown[] = [];
+  await page.route('https://api.deepseek.com/chat/completions', async (route) => {
+    const body = route.request().postDataJSON();
+    flags.push(body.title);
+    await route.fulfill({
+      json: {
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: {
+              title: flags.length === 1 ? '番茄蛋的两种做法' : '不应被采用',
+              content: JSON.stringify({ text: '可以做汤。', candidates: [] }),
+            },
+          },
+        ],
+      },
+    });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'DeepSeek Flash' })).toBeVisible();
+  const first = '晚饭我有四个番茄和三个鸡蛋，想做两道简单家常菜，有什么清淡一点的建议吗？';
+  for (const [i, text] of [first, '还有其他建议吗'].entries()) {
+    await page.getByRole('textbox', { name: '描述做菜需求' }).fill(text);
+    await page.getByRole('button', { name: '发送消息' }).click();
+    await expect(page.getByText('可以做汤。')).toHaveCount(i + 1);
+  }
+  expect(flags).toEqual([{ enabled: true }, undefined]);
+  await page.reload();
+  await expect(page.getByText(first)).toBeVisible();
+  await page.getByRole('button', { name: '打开菜单' }).click();
+  await expect(page.getByText('番茄蛋的两种做法')).toBeVisible();
+  await page.goto('/#search?q=番茄蛋的两种做法');
+  await expect(page.getByRole('region', { name: '对话历史搜索结果' })).toContainText(
+    '番茄蛋的两种做法',
+  );
+});
+
+test('更换模型服务时不携带其他域的密钥，改回原服务可继续使用', async ({ page }) => {
+  await page.goto('/#settings');
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  const url = page.getByRole('textbox', { name: '接口地址' });
+  const key = page.locator('input[aria-label="API Key"]');
+  await expect(key).toHaveValue('test-key-no-real-requests');
+  await url.fill('https://api.deepseek.com/v1');
+  await expect(key).toHaveValue('test-key-no-real-requests');
+  await url.fill('https://example.com/v1');
+  await expect(key).toHaveValue('');
+  await expect(page.getByText('接口服务已更改', { exact: false })).toBeVisible();
+  await page.route('https://example.com/**', async (route) => {
+    expect(route.request().headers().authorization).toBeUndefined();
+    await route.fulfill({ json: { choices: [{ message: { content: '测试完成' } }] } });
+  });
+  await page.getByRole('button', { name: '测试连接', exact: true }).click();
+  await expect(page.getByText('连接成功 · 测试完成')).toBeVisible();
+  await url.fill('https://api.deepseek.com');
+  await expect(key).toHaveValue('test-key-no-real-requests');
+  await expect(page.getByText('连接成功 · 测试完成')).toHaveCount(0);
+});
+
+test('单独改用量能看到变化，进度变动后旧提案不可提交', async ({ page }) => {
+  await generate(page);
+  await page.route('https://api.deepseek.com/chat/completions', (route) =>
+    route.fulfill({
+      json: {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                text: '可以减少盐。',
+                proposal: {
+                  explanation: '口味调淡',
+                  ingredients: [{ ...contentExample.ingredients[3], quantity: 1 }],
+                },
+              }),
+            },
+          },
+        ],
+      },
+    }),
+  );
+  await page.getByRole('button', { name: '问问 AI', exact: true }).click();
+  const confirm = async () => {
+    await page.getByRole('button', { name: '确认实际执行进度' }).click();
+    await page.getByRole('button', { name: '确认这些进度' }).click();
+    await expect(page.getByRole('button', { name: '确认这些进度' })).toHaveCount(0);
+  };
+  await confirm();
+  await page.getByRole('textbox', { name: '烹饪问题' }).fill('少放盐');
+  await page.getByRole('button', { name: '发送烹饪问题' }).click();
+  await expect(page.locator('.proposal')).toContainText('盐：1g');
+  await expect(page.getByRole('button', { name: '确认更新本次做法' })).toBeVisible();
+  await confirm();
+  await expect(page.getByText('进度或版本已变，请重新询问')).toBeVisible();
+  await expect(page.getByRole('button', { name: '确认更新本次做法' })).toHaveCount(0);
+});
+
+test('只剩已结束的计时也能回首页查看和清除', async ({ page }) => {
+  await generate(page);
+  await page.getByRole('button', { name: '计时器', exact: true }).click();
+  await page.getByRole('spinbutton', { name: '计时时长' }).fill('0.02');
+  await page.getByRole('button', { name: '添加并开始' }).click();
+  await expect(page.locator('.timer-done')).toContainText('自定义计时');
+  await page.goto('/#home');
+  await page.getByRole('button', { name: '打开所有计时器' }).click();
+  await page.getByRole('button', { name: '取消自定义计时计时' }).click();
+  await expect(page.locator('.timer-row')).toHaveCount(0);
+  await page.getByRole('button', { name: '关闭弹窗' }).click();
+  await expect(page.getByRole('button', { name: '打开所有计时器' })).toHaveCount(0);
+});
+
+test('局域网浏览器缺少 randomUUID 仍能启动并离线使用内置菜谱', async ({ page, context }) => {
+  await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
+  await page.goto('/#recipes');
+  await page.getByRole('textbox', { name: '搜索菜名' }).fill('西红柿炒鸡蛋');
+  await page.getByRole('button', { name: /西红柿炒鸡蛋 中式/ }).click();
+  await expect(page.getByRole('heading', { name: '准备好，再开火' })).toBeVisible();
+  expect(page.url()).toMatch(
+    /session=[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}/,
+  );
+  await context.setOffline(true);
+  await page.getByRole('button', { name: /下一步/ }).click();
+  await expect(page.locator('.step-title').first()).toBeVisible();
+});
+
+test('制作问答早期过敏说明离开历史窗口后仍随当前制作保存', async ({ page }) => {
+  await generate(page);
+  await page.getByRole('button', { name: '问问 AI', exact: true }).click();
+  const field = page.getByRole('textbox', { name: '烹饪问题' });
+  await field.fill('孩子对花生过敏，需要注意什么？');
+  await page.getByRole('button', { name: '发送烹饪问题' }).click();
+  await expect(page.getByText('观察蛋液是否完全凝固；计时只是参考。')).toBeVisible();
+  await page.evaluate(async () => {
+    const { db } = await import('/src/storage/db.ts');
+    const session = await db.sessions.toCollection().first();
+    await db.cookingMessages.bulkPut(
+      Array.from({ length: 12 }, (_, i) => ({
+        id: 'history' + i,
+        sessionId: session.id,
+        text: '日常问答',
+        role: i % 2 ? 'assistant' : 'user',
+        createdAt: Date.now() - 1,
+      })),
+    );
+  });
+  const request = page.waitForRequest('https://api.deepseek.com/chat/completions');
+  await field.fill('接下来怎么办？');
+  await page.getByRole('button', { name: '发送烹饪问题' }).click();
+  const { messages } = (await request).postDataJSON();
+  expect(JSON.parse(messages[1].content).通用偏好.avoidances).toBe('花生');
+  expect(JSON.stringify(messages)).not.toContain('需要注意什么');
 });

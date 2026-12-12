@@ -18,7 +18,13 @@ import {
 import { useApp } from '../../app/context';
 import { db } from '../../storage/db';
 import { commitCookingMessage, saveProposal, startTimer } from '../../storage/repository';
-import { effectivePreferences, ingredientAmount, renderAction } from '../../domain/rules';
+import {
+  effectivePreferences,
+  mergeAvoidances,
+  ingredientAmount,
+  renderAction,
+  restrictionConflict,
+} from '../../domain/rules';
 import {
   uid,
   type Content,
@@ -141,6 +147,12 @@ function Questions({
   const [selected, setSelected] = useState(
     session.execution.map((e) => `${e.targetType}:${e.targetId}`),
   );
+  const [progressRevision, setProgressRevision] = useState(session.revision);
+  const openProgress = () => {
+    setSelected(session.execution.map((e) => `${e.targetType}:${e.targetId}`));
+    setProgressRevision(session.revision);
+    setProgressEditor(true);
+  };
   const messagePage = useMessagePage('cooking', session.id);
   const messages = messagePage.messages;
   const content = version.content;
@@ -152,32 +164,55 @@ function Questions({
       'question',
       session.id,
       async ({ task, model, signal, valid, stage }) => {
-        const fresh = await db.sessions.get(session.id);
-        if (!fresh) throw new Error('制作记录不存在');
-        const currentVersion = await db.versions.get(fresh.versionId);
-        if (!currentVersion) throw new Error('版本不存在');
         const userMessageId = uid();
-        await db.cookingMessages.add({
-          id: userMessageId,
-          sessionId: session.id,
-          role: 'user',
-          text,
-          createdAt: Date.now(),
-        });
+        const fresh = await db.transaction(
+          'rw',
+          [db.sessions, db.tasks, db.cookingMessages],
+          async () => {
+            const current = await db.sessions.get(session.id);
+            if (
+              !current ||
+              current.versionId !== version.id ||
+              current.revision !== session.revision
+            )
+              throw new Error('制作记录已变化，请核对后重新提问');
+            if (!valid() || (await db.tasks.get(task.id))?.status !== 'pending') return;
+            const avoidances = mergeAvoidances(
+              current.questionAvoidances,
+              effectivePreferences({ ...app.data.preferences, avoidances: '' }, text).avoidances,
+            );
+            if (avoidances !== (current.questionAvoidances ?? '')) {
+              await db.sessions.update(session.id, { questionAvoidances: avoidances });
+              current.questionAvoidances = avoidances;
+            }
+            await db.cookingMessages.add({
+              id: userMessageId,
+              sessionId: session.id,
+              role: 'user',
+              text,
+              createdAt: Date.now(),
+            });
+            return current;
+          },
+        );
+        if (!fresh || !valid()) return;
         setQuestion('');
         messagePage.latest();
         const preferences = {
           ...app.data.preferences,
-          avoidances: [currentVersion.preferences?.avoidances, app.data.preferences.avoidances]
-            .filter(Boolean)
-            .join('、'),
+          avoidances: mergeAvoidances(
+            version.preferences?.avoidances,
+            app.data.preferences.avoidances,
+            fresh.questionAvoidances,
+          ),
         };
         const query = webSearch && searchable ? cookingSearchQuery(text) : '';
-        const { askCooking } = await import('../../services/ai/cooking');
         if (query) stage('正在查找参考…');
-        const [references, history] = await Promise.all([
+        const [{ askCooking }, references, history] = await Promise.all([
+          import('../../services/ai/cooking'),
           query
-            ? search(model, query, {
+            ? search(model, `${version.content.title} ${query}`, {
+                originalQuestion: text,
                 signal,
                 count: 3,
                 minScore: 1.5,
@@ -210,17 +245,17 @@ function Questions({
           model,
           text,
           {
-            content: currentVersion.content,
+            content: version.content,
             session: fresh,
             messages: previousMessages,
             timers: app.data.timers.filter((t) => t.sessionId === session.id),
             preferences: {
               ...explicit,
-              avoidances: [preferences.avoidances, explicit.avoidances].filter(Boolean).join('、'),
+              avoidances: mergeAvoidances(preferences.avoidances, explicit.avoidances),
             },
             strict:
               app.data.recipes.find((r) => r.id === session.recipeId)?.source === 'ai' &&
-              !currentVersion.id.startsWith('legacy-'),
+              !version.id.startsWith('legacy-'),
           },
           signal,
           references,
@@ -245,7 +280,8 @@ function Questions({
     await db.transaction('rw', db.sessions, async () => {
       const fresh = await db.sessions.get(session.id);
       if (!fresh) throw new Error('制作记录不存在');
-      if (fresh.versionId !== version.id) throw new Error('版本已改变，请重新核对进度');
+      if (fresh.versionId !== version.id || fresh.revision !== progressRevision)
+        throw new Error('版本或进度已改变，请重新核对进度');
       await db.sessions.update(session.id, {
         progressKnown: true,
         revision: fresh.revision + 1,
@@ -281,19 +317,36 @@ function Questions({
                 </div>
               )}
               {!!message.answer?.confirmations.length && (
-                <button className="text-button" onClick={() => setProgressEditor(true)}>
-                  核对实际进度
-                  <ArrowLeft size={14} className="rotate" />
-                </button>
+                <>
+                  {message.answer.confirmations.map((item, index) => (
+                    <p className="small" key={index}>
+                      {item.question}
+                    </p>
+                  ))}
+                  <button className="text-button" disabled={!!app.busy} onClick={openProgress}>
+                    核对实际进度
+                    <ArrowLeft size={14} className="rotate" />
+                  </button>
+                </>
               )}
               {message.answer?.proposal && (
                 <div className="proposal">
                   <h3>建议调整</h3>
                   <p>{message.answer.proposal.explanation}</p>
                   <ul>
+                    {message.answer.proposal.ingredients.map((item) => (
+                      <li key={`ingredient:${item.id}`}>
+                        {item.name}：
+                        {item.quantity === null ? item.amountText : `${item.quantity}${item.unit}`}
+                        {item.note && `（${item.note}）`}
+                      </li>
+                    ))}
+                    {message.answer.proposal.keyPoints?.map((point, index) => (
+                      <li key={`point:${index}`}>要点：{point}</li>
+                    ))}
                     {[...message.answer.proposal.prep, ...message.answer.proposal.steps].map(
-                      (s) => (
-                        <li key={s.id}>
+                      (s, index) => (
+                        <li key={`action:${index}:${s.id}`}>
                           {s.title}：
                           {renderAction(
                             {
@@ -311,7 +364,11 @@ function Questions({
                       ),
                     )}
                   </ul>
-                  {message.proposalStatus === 'pending' ? (
+                  {message.proposalStatus === 'pending' &&
+                  (message.baseVersionId !== session.versionId ||
+                    message.baseRevision !== session.revision) ? (
+                    <p className="badge">进度或版本已变，请重新询问</p>
+                  ) : message.proposalStatus === 'pending' ? (
                     <>
                       <ActionButton
                         className="primary wide"
@@ -345,7 +402,16 @@ function Questions({
         />
       </div>
     ),
-    [messages, content, app.busy, app.safe, messagePage.controls],
+    [
+      messages,
+      content,
+      session.revision,
+      session.versionId,
+      session.execution,
+      app.busy,
+      app.safe,
+      messagePage.controls,
+    ],
   );
   return (
     <Sheet
@@ -365,8 +431,8 @@ function Questions({
         className="secondary wide"
         disabled={!!app.busy}
         onClick={() => {
-          setSelected(session.execution.map((e) => `${e.targetType}:${e.targetId}`));
-          setProgressEditor(!progressEditor);
+          if (progressEditor) setProgressEditor(false);
+          else openProgress();
         }}
       >
         确认实际执行进度
@@ -396,7 +462,12 @@ function Questions({
               </label>
             );
           })}
-          <ActionButton className="primary wide" pendingLabel="正在确认…" action={saveProgress}>
+          <ActionButton
+            className="primary wide"
+            disabled={!!app.busy}
+            pendingLabel="正在确认…"
+            action={saveProgress}
+          >
             确认这些进度
           </ActionButton>
         </div>
@@ -536,6 +607,7 @@ export function Cooking() {
       </>
     );
   const content = version.content;
+  const warning = restrictionConflict(content, app.data.preferences);
   const index = Math.min(content.steps.length, session.currentCard);
   const select = (currentCard: number) => {
     void app.safe(() => db.sessions.update(session.id, { currentCard }));
@@ -568,6 +640,11 @@ export function Cooking() {
   const preparation = (
     <>
       <h1>准备好，再开火</h1>
+      {warning && (
+        <p role="alert" className="warning">
+          {warning}
+        </p>
+      )}
       <section className="prep-section">
         <h2>要点</h2>
         {content.keyPoints.map((point) => (

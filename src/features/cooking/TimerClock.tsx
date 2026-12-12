@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { Timer as TimerIcon } from 'lucide-react';
 import { useApp } from '../../app/context';
 import { db } from '../../storage/db';
@@ -26,6 +27,13 @@ export function useTimerClock(running: boolean) {
 
 export function TimerClock() {
   const { data, route, notify, showTimers } = useApp();
+  const hasCompleted = useLiveQuery(
+    async () =>
+      !data.timers.length &&
+      route.page !== 'cook' &&
+      (await db.timers.where('status').equals('done').count()) > 0,
+    [data.timers.length, route.page],
+  );
   const time = useTimerClock(data.timers.some((timer) => timer.status === 'running'));
   const mounted = useRef(true);
   useEffect(() => {
@@ -57,15 +65,21 @@ export function TimerClock() {
         });
     }
   }, [data.timers, time, notify]);
-  if (!data.timers.length || route.page === 'cook') return null;
-  const running = data.timers.find(
-    (timer) => timer.status === 'running' && timerRemaining(timer, time) > 0,
-  );
+  if ((!data.timers.length && !hasCompleted) || route.page === 'cook') return null;
+  let running;
+  for (const timer of data.timers) {
+    if (timer.status !== 'running' || timer.deadline === null || timer.deadline <= time) continue;
+    if (!running || timer.deadline < running.deadline!) running = timer;
+  }
   return (
     <button className="timer-floating" aria-label="打开所有计时器" onClick={showTimers}>
       <TimerIcon size={16} />
-      {running ? formatTime(timerRemaining(running, time)) : '计时器'}
-      <span>{data.timers.length}</span>
+      {running
+        ? formatTime(timerRemaining(running, time))
+        : data.timers.length
+          ? '计时器'
+          : '已结束'}
+      {data.timers.length > 0 && <span>{data.timers.length}</span>}
     </button>
   );
 }

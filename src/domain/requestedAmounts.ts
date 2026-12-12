@@ -77,7 +77,7 @@ export function requestedAmountConflict(content: Content, userText: string): str
   if (!choices) return '';
 
   const after = new RegExp(
-    `(${choices})\\s*(?:想用|改成|改用|换成|减至|增加到|用|是|有|[:：])?\\s*(?:约|大约)?\\s*${number}\\s*${unit}`,
+    `(${choices})\\s*(?:想用|改成|改为|改用|换成|减至|减到|增加到|用|是|有|[:：])?\\s*(?:约|大约)?\\s*${number}\\s*${unit}`,
     'giu',
   );
   const before = new RegExp(`(?<![\\d.])${number}\\s*${unit}\\s*(?:的)?\\s*(${choices})`, 'giu');

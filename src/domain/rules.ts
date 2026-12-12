@@ -30,12 +30,23 @@ function avoidanceTerms(text: string): string[] {
       term
         .trim()
         .replace(
-          /^(?:我家人对|我们对|我对|我有|我是|我|对|不吃|不能吃|忌口是|忌口|避免|不要|不放|不加|不含|任何|所有|[:：])+/u,
+          /^(?:我家人对|(?:我家|家里)?(?:孩子|宝宝|小孩|家人|老人|小朋友)(?:对)?|我们对|我对|我有|我是|我|对|不吃|不能吃|忌口是|忌口|避免|不要|不放|不加|不含|任何|所有|[:：])+/u,
           '',
         )
         .toLowerCase(),
     )
     .filter(Boolean);
+}
+
+export function mergeAvoidances(...values: (string | undefined)[]) {
+  return [
+    ...new Set(
+      values
+        .flatMap((value) => value?.split('、') ?? [])
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
+  ].join('、');
 }
 
 export function effectivePreferences(preferences: Preferences, userText: string): Preferences {
@@ -85,6 +96,9 @@ const families: Record<string, readonly string[]> = {
   贝类: ['贝', '蛤', '蚝', '牡蛎', '鲍'],
   乳制品: dairy,
   牛奶: dairy,
+  奶制品: dairy,
+  乳蛋白: dairy,
+  牛奶蛋白: dairy,
   鸡蛋: eggs,
   蛋类: eggs,
   小麦: ['小麦', '面粉', '面条', '面包', '麦麸', '生抽', '酱油'],
@@ -229,8 +243,15 @@ export function applyPatch(
     ['prep', patch.prep, content.prep],
   ] as const) {
     for (const replacement of replacements) {
-      if (!originals.some((s) => s.id === replacement.id))
-        throw new Error('调整只能引用原有步骤 ID');
+      const original = originals.find((s) => s.id === replacement.id);
+      if (!original) throw new Error('调整只能引用原有步骤 ID');
+      if (
+        'dependsOn' in replacement &&
+        'dependsOn' in original &&
+        (replacement.dependsOn.length !== original.dependsOn.length ||
+          original.dependsOn.some((id) => !replacement.dependsOn.includes(id)))
+      )
+        throw new Error('调整不能更改步骤依赖');
       if (completed.has(`${kind}:${replacement.id}`)) throw new Error('不能修改已明确执行的内容');
     }
   }
@@ -254,7 +275,7 @@ export function applyPatch(
     !patch.keyPoints?.length
   )
     throw new Error('调整提案没有变更');
-  return validateContent(
+  const updated = validateContent(
     {
       ...content,
       ingredients: content.ingredients.map(
@@ -267,6 +288,9 @@ export function applyPatch(
     undefined,
     strict,
   );
+  if (JSON.stringify(updated) === JSON.stringify(contentSchema.parse(content)))
+    throw new Error('调整提案没有变更');
+  return updated;
 }
 export const timerRemaining = (timer: Timer, time = Date.now()) =>
   timer.status === 'running' && timer.deadline !== null

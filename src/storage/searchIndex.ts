@@ -9,6 +9,7 @@ import type {
   RecipeVersion,
   SearchText,
   VersionSearch,
+  VersionSummary,
 } from '../domain/schema';
 
 export const conversationTables = [
@@ -25,6 +26,20 @@ export const searchableText = (body: string): SearchText => ({
   body,
   searchText: body.toLowerCase(),
 });
+
+export function summarizeVersion(version: RecipeVersion): VersionSummary {
+  const { title, minutes, conditions, aliases } = version.content;
+  return {
+    id: version.id,
+    recipeId: version.recipeId,
+    number: version.number,
+    title,
+    minutes,
+    conditions,
+    searchText: `${title} ${aliases.join(' ')}`.toLowerCase(),
+    change: version.change,
+  };
+}
 
 export function indexVersion(version: RecipeVersion): VersionSearch {
   return {
@@ -111,20 +126,7 @@ export function backfillSearchBatch(kind: 'version' | 'conversation', database: 
       if (kind === 'version') {
         const versions = rows as RecipeVersion[];
         await database.versionSearch.bulkPut(versions.map(indexVersion));
-        // Historical changes are tiny and independent of each version's immutable body.
-        for (const version of versions) {
-          const { title, minutes, conditions, aliases } = version.content;
-          await database.versionSummaries.put({
-            id: version.id,
-            recipeId: version.recipeId,
-            number: version.number,
-            title,
-            minutes,
-            conditions,
-            searchText: `${title} ${aliases.join(' ')}`.toLowerCase(),
-            change: version.change,
-          });
-        }
+        await database.versionSummaries.bulkPut(versions.map(summarizeVersion));
       } else {
         const conversations = (rows as Conversation[]).filter((c) => c.messageCount === undefined);
         await database.conversationSearch.bulkPut(conversations.map(indexConversation));
@@ -147,7 +149,8 @@ export function prepareSearchIndex(kind: 'version' | 'conversation'): Promise<vo
   if (pending) return pending;
   const work = (async () => {
     while (!(await backfillSearchBatch(kind))) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // IndexedDB yields between transactions. Avoid the nested timer clamp in workers.
+      if (typeof document !== 'undefined') await new Promise((resolve) => setTimeout(resolve, 0));
     }
   })().finally(() => preparing.delete(kind));
   preparing.set(kind, work);

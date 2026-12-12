@@ -1,26 +1,14 @@
 import Dexie from 'dexie';
 import { db, type CookDatabase } from './db';
-import type { RecipeVersion, VersionSummary } from '../domain/schema';
-import { indexVersion } from './searchIndex';
+import type { RecipeVersion } from '../domain/schema';
+import { indexVersion, summarizeVersion } from './searchIndex';
 
 const progressKey = 'recipeListBackfill-v3';
 const readyKey = 'recipeListReady-v3';
 const batchSize = 32;
 type Progress = { versionsAfter?: string; sessionsAfter?: string; versionsDone?: boolean };
 
-export function summarizeVersion(version: RecipeVersion): VersionSummary {
-  const { title, minutes, conditions, aliases } = version.content;
-  return {
-    id: version.id,
-    recipeId: version.recipeId,
-    number: version.number,
-    title,
-    minutes,
-    conditions,
-    searchText: `${title} ${aliases.join(' ')}`.toLowerCase(),
-    change: version.change,
-  };
-}
+export { summarizeVersion };
 
 /** Keep the immutable snapshot and its list projection in the same transaction. */
 export function addVersion(version: RecipeVersion) {
